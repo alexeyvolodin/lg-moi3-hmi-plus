@@ -7,14 +7,14 @@ public final class HmiPlusSettings {
     static final int DISPLAY=500,MAPS=501,VEHICLE=502,UPDATES=503,NATIVE_NAVIGATION=504,CREDITS=506;
     static final int CREDIT_DEVELOPER=520,CREDIT_CO_DEVELOPER=521,CREDIT_THANKS=522,CREDIT_DISTRIBUTION=523,CREDIT_COPYRIGHT=524,CREDIT_NO_THANKS=525;
     static final int CREDIT_POLISH=526,CREDIT_PORTUGUESE=527,CREDIT_DFERRANDIZMONT=528,CREDIT_FRENCH=529;
-    static final int CREDIT_PURCHASE_WARNING=530;
+    static final int CREDIT_PURCHASE_WARNING=530,CREDIT_CARPLAY=531;
     private HmiPlusSettings(){}
     // Optional modules use this marker to keep their authored preferences in the hub.
     public static boolean consolidated(){return true;}
     static boolean owns(int kind){return kind>=DISPLAY&&kind<=NATIVE_NAVIGATION||kind==CREDITS;}
-    static boolean creditInformation(int kind){return kind>=CREDIT_DEVELOPER&&kind<=CREDIT_PURCHASE_WARNING;}
+    static boolean creditInformation(int kind){return kind>=CREDIT_DEVELOPER&&kind<=CREDIT_CARPLAY;}
     static boolean creditNote(int kind){return kind>=CREDIT_DISTRIBUTION&&kind<=CREDIT_COPYRIGHT||kind==CREDIT_PURCHASE_WARNING;}
-    static int[] creditRows(){return new int[]{CREDIT_DEVELOPER,CREDIT_CO_DEVELOPER,CREDIT_DFERRANDIZMONT,CREDIT_FRENCH,CREDIT_POLISH,CREDIT_PORTUGUESE,
+    static int[] creditRows(){return new int[]{CREDIT_DEVELOPER,CREDIT_CO_DEVELOPER,CREDIT_CARPLAY,CREDIT_DFERRANDIZMONT,CREDIT_FRENCH,CREDIT_POLISH,CREDIT_PORTUGUESE,
         CREDIT_THANKS,CREDIT_NO_THANKS,CREDIT_DISTRIBUTION,CREDIT_PURCHASE_WARNING,CREDIT_COPYRIGHT};}
     static int[] kinds(){
         try{
@@ -38,6 +38,7 @@ public final class HmiPlusSettings {
             case CREDITS:return text("settings.credits");
             case CREDIT_DEVELOPER:return text("credits.developer");
             case CREDIT_CO_DEVELOPER:return text("credits.coDeveloper");
+            case CREDIT_CARPLAY:return text("credits.carplay");
             case CREDIT_DFERRANDIZMONT:return text("credits.dferrandizmont");
             case CREDIT_FRENCH:return text("credits.french");
             case CREDIT_POLISH:return text("credits.polish");
