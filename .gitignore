@@ -12,3 +12,4 @@ __pycache__/
 /Dumps/
 /Data/
 /Meta/
+.DS_Store
