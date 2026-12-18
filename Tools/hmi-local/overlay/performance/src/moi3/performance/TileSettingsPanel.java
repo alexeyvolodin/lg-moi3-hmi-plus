@@ -21,7 +21,7 @@ import java.util.*;
 /** Native dropdown and checkbox rows, constructed during setup and owned by the view/list lifecycle. */
 final class TileSettingsPanel {
     private static final String PACKAGE="generated.de.vw.mib.appui.systemsettings.internal.view";
-    private static final int DIAL=1,BACKGROUND=2,VALUES=3,NEEDLE=4,TICKS=5,MINMAX=6,APPEARANCE=7,POINTER_TYPE=8,DIAL_FACE=9,HIDE_TITLES=10;
+    private static final int DIAL=1,BACKGROUND=2,VALUES=3,NEEDLE=4,TICKS=5,MINMAX=6,APPEARANCE=7,DIAL_FACE=9,HIDE_TITLES=10;
     private static final int PICTURE=14,PHOTO_TIMER=15,SCOPE=17,SCOPE_FIRST=18,SCOPE_SECOND=19,SCOPE_WINDOW=20;
     private static final int RESET_TILES=21,SHIFT_SPEED=22,LAUNCH=23,LAUNCH_SPEED=24,POWER_UNIT=25,TILE_THEME=26,STATE_COLOURS=27;
     private static final int[] TILE_SUBJECTS={APPEARANCE,ShiftRpmSettings.HEADING,PICTURE,SCOPE,LAUNCH,TilePageVisibility.HEADING};
@@ -33,7 +33,7 @@ final class TileSettingsPanel {
     static boolean isNavigationSource(String pkg,String name){return PACKAGE.equals(pkg)&&name!=null&&(name.split("@",2)[0].equals("Ssm")||name.split("@",2)[0].equals("SYSTEM_SETUP_MAIN"));}
 
     static int[] activeKinds(){
-        int[] themes=ThemeRegistry.count()>1?new int[]{APPEARANCE,TILE_THEME,STATE_COLOURS,DIAL,BACKGROUND,DIAL_FACE,VALUES,POINTER_TYPE,NEEDLE,TICKS,MINMAX,HIDE_TITLES}:new int[]{APPEARANCE,TILE_THEME,STATE_COLOURS,BACKGROUND,DIAL_FACE,VALUES,POINTER_TYPE,NEEDLE,TICKS,MINMAX,HIDE_TITLES};
+        int[] themes={APPEARANCE,TILE_THEME,STATE_COLOURS,BACKGROUND,DIAL_FACE,VALUES,NEEDLE,TICKS,MINMAX,HIDE_TITLES};
         int[] controls=ShiftRpmSettings.appendRows(themes), instruments={POWER_UNIT,SHIFT_SPEED,PICTURE,PHOTO_TIMER,SCOPE,SCOPE_FIRST,SCOPE_SECOND,SCOPE_WINDOW,LAUNCH,LAUNCH_SPEED};
         int[] all=Arrays.copyOf(controls,controls.length+instruments.length);
         System.arraycopy(instruments,0,all,controls.length,instruments.length);
@@ -72,7 +72,7 @@ final class TileSettingsPanel {
         if(kind==STATE_COLOURS)return TileText.text("tiles.stateColours."+index);
         if(kind==DIAL_FACE)return TileText.text("tiles.face."+DialFace.values()[index].id);
         if(kind==BACKGROUND)return TileText.text("tiles.background."+TileBackgrounds.idAt(index));
-        return TileText.text((kind==NEEDLE?"tiles.colour.":kind==POINTER_TYPE?"tiles.pointer.":"tiles.ticks.")+index);
+        return TileText.text((kind==NEEDLE?"tiles.colour.":"tiles.ticks.")+index);
     }
     static boolean isTarget(String viewPackage,String name) {
         if(!PACKAGE.equals(viewPackage)||name==null)return false;
@@ -201,7 +201,6 @@ final class TileSettingsPanel {
         }};
     }
     static String[] choices(int kind) {
-        if(kind==POINTER_TYPE)return TileThemeSettings.POINTER_TYPE_LABELS;
         if(kind==DIAL_FACE)return TileThemeSettings.DIAL_FACE_LABELS;
         if(kind==TILE_THEME)return TileThemeSettings.THEME_LABELS;
         if(kind==STATE_COLOURS)return TileThemeSettings.STATES_LABELS;
@@ -230,7 +229,6 @@ final class TileSettingsPanel {
         if(kind==SHIFT_SPEED)return TileThemeSettings.shiftSpeedKind()==VehicleReadings.CLUSTER_SPEED?1:0;
         if(kind==LAUNCH_SPEED)return TileThemeSettings.launchSpeedKind()==VehicleReadings.CLUSTER_SPEED?1:0;
         if(kind==POWER_UNIT)return TileThemeSettings.powerInHorsepower()?1:0;
-        if(kind==POINTER_TYPE)return TileThemeSettings.pointerType();
         if(kind==TILE_THEME)return TileThemeSettings.tileTheme();
         if(kind==STATE_COLOURS)return TileThemeSettings.stateColors();
         if(kind==DIAL_FACE)return TileThemeSettings.dialFace().ordinal();
@@ -245,7 +243,6 @@ final class TileSettingsPanel {
         else if(kind==SHIFT_SPEED)TileThemeSettings.setShiftSpeedSource(index);
         else if(kind==LAUNCH_SPEED)TileThemeSettings.setLaunchSpeedSource(index);
         else if(kind==POWER_UNIT)TileThemeSettings.setPowerUnit(index);
-        else if(kind==POINTER_TYPE)TileThemeSettings.setPointerType(index);
         else if(kind==TILE_THEME)TileThemeSettings.setTileTheme(index);
         else if(kind==STATE_COLOURS)TileThemeSettings.setStateColors(index);
         else if(kind==DIAL_FACE)TileThemeSettings.setDialFace(index);
@@ -278,7 +275,6 @@ final class TileSettingsPanel {
             case BACKGROUND:return TileText.text("tiles.background");
             case DIAL_FACE:return TileText.text("tiles.dialFace");
             case VALUES:return TileText.text("tiles.showGaugeValues");
-            case POINTER_TYPE:return TileText.text("tiles.pointerType");
             case NEEDLE:return TileText.text("tiles.pointerColour");
             case TICKS:return TileText.text("tiles.tickDensity");
             case MINMAX:return TileText.text("tiles.showMinMax");
@@ -403,7 +399,9 @@ final class TileSettingsPanel {
             if(VehicleSettings.owns(kind))return page==ClusterSettingsNavigation.VEHICLE&&(!VehicleSettings.information(kind)||VehicleSettings.showInformation(kind));
             if(ToolboxSettings.owns(kind))return page==ClusterSettingsNavigation.TOOLBOX;
             if(ClusterMapSettings.owns(kind))return page==ClusterSettingsNavigation.CLUSTER;
-            return page==subjectPage(APPEARANCE);
+            if(page!=subjectPage(APPEARANCE))return false;
+            if(kind==STATE_COLOURS)return TileThemeSettings.tileTheme()!=TileThemeSettings.THEME_STANDARD;
+            return true;
         }
         void showPage(int next){
             ToolboxSettings.cancelConfirmationWhenLeaving(next);
@@ -545,6 +543,18 @@ final class TileSettingsPanel {
             // Transfer already synchronizes future clones. Requeuing list content here can resolve
             // a previously visible row while the settings list is changing pages.
             syncValues();
+            if(page==subjectPage(APPEARANCE)){
+                boolean changed=false;
+                for(Row row:masters)if(row.kind==STATE_COLOURS){
+                    boolean available=visibleOnPage(row.kind);
+                    if(row.is_availableInVariant()!=available){
+                        row.set_availableInVariant(available);
+                        changed=true;
+                    }
+                }
+                // Update on the settings tick, outside the dropdown's release callback.
+                if(changed&&live)list.invalidateList();
+            }
         }
         // Text/check state can update during release; list invalidation stays on the next tick.
         void syncValues(){for(Row row:new ArrayList<Row>(rows))row.sync(row.index);for(Row row:masters)if(VehicleSettings.information(row.kind))row.set_availableInVariant(visibleOnPage(row.kind));}
@@ -613,6 +623,7 @@ final class TileSettingsPanel {
         }
         final OutEventAdapter listener=new OutEventAdapter(){public void outHMIEventFired(String event) {
             if(!"released".equals(event)||!is_enabled()||!is_visible()||button==null||!button.is_enabled()||!button.is_interactive())return;
+            if(kind==STATE_COLOURS&&!state.visibleOnPage(kind))return;
             if(kind==HmiPlusSettings.CREDIT_DEVELOPER){
                 if(state.live&&state.visibleOnPage(kind))ToolboxSettings.startSsh();
                 return;

@@ -91,6 +91,8 @@ final class TileTheme {
                 return false;
             }
             boolean face = faceMode(item, mode);
+            boolean instrumentFace = mode == TileThemeSettings.THEME_RING && ThemeLayouts.instrumentFace(kind)
+                && TileThemeSettings.dialFace() != DialFace.BLANK;
             if (panel == null) panel = attach(item);
             if (!item.themeHidden) activate(item, panel, face);
             else hideClassic(item, face);
@@ -104,6 +106,7 @@ final class TileTheme {
                 throw new IllegalStateException("no themed layout for kind " + kind);
             boolean repaint = false;
             float size = 0f, cx = 0f, cy = 0f;
+            int top = item.title == null ? 0 : DialLayout.topBelowTitle(item.title.get_y(), item.title.get_height(), item.title.get_lineSpacing());
             if (face) {
                 // The ring and the scale numbers share the axis of the dial; the ring sits on the dial, in canvas coordinates.
                 ThemeReadings.faceAxis(kind, panel.data);
@@ -113,8 +116,12 @@ final class TileTheme {
                 // canvas is the page's own centring (DialLayout.x), whatever that shift is.
                 cx = DialLayout.x(item.themeWidth, Math.round(size)) + size / 2f;
                 cy = item.dial.get_y() + size / 2f;
+            } else if (instrumentFace) {
+                int diameter = DialLayout.size(item.themeWidth, item.get_height(), top);
+                size = diameter;
+                cx = DialLayout.x(item.themeWidth, diameter) + size / 2f;
+                cy = DialLayout.y(item.get_height(), top, diameter) + size / 2f;
             }
-            int top = item.title == null ? 0 : DialLayout.topBelowTitle(item.title.get_y(), item.title.get_height(), item.title.get_lineSpacing());
             if (panel.refresh(mode == TileThemeSettings.THEME_BARS, item.get_width(), item.get_height(), top, size, cx, cy, item.pageDots)) repaint = true;
             if (repaint) item.repaint();
             return true;

@@ -98,6 +98,73 @@ final class ThemeRing {
         }
     }
 
+    /** Ring instruments use their own scales inside the optional standard dial artwork. */
+    static void buildInstrumentFace(ThemeScene scene, ThemeData data, ThemePalette palette, DialFace face, float cx, float cy, float size) {
+        scene.reset();
+        scene.roles(palette);
+        float k = size / FACE_REF;
+        if (face.vectorFill()) {
+            float radius = 155f * k;
+            scene.arc(cx, cy, 0f, radius, 0f, 360f, face.fillColor);
+            scene.arc(cx, cy, radius - 1.5f * k, radius + 1.5f * k, 0f, 360f, ThemePalette.FAINT);
+        }
+        switch (data.layout) {
+            case ThemeData.GMETER:
+                // Inset artwork already supplies the outside circle of the centred G-meter grid.
+                boolean has = gmeterPlot(scene, data, palette, cx, cy, 88f * k, 0.75f * k, 0xFF686872, !face.insetRim);
+                // The reading occupies the lower band of the dial, clear of the grid and the inset rim.
+                scene.numberUnit(data.cell(0).text, data.cell(0).unit, cx, cy + 144f * k,
+                    faceFigure(data.cell(0).text, data.cell(0).unit, 22f * k, 42f * k, 90f * k, k),
+                    22f * k, ThemeScene.CENTER, has ? ThemePalette.TEXT : FACE_UNIT, FACE_UNIT);
+                break;
+            case ThemeData.CLOCK:
+                faceClock(scene, data, palette, cx, cy, k);
+                break;
+            case ThemeData.SHIFT:
+                faceShift(scene, data, palette, cx, cy, k);
+                break;
+            default:
+                throw new IllegalArgumentException("Unsupported Ring instrument face layout " + data.layout);
+        }
+    }
+
+    private static void faceClock(ThemeScene scene, ThemeData data, ThemePalette palette, float cx, float cy, float k) {
+        boolean has = data.clockSecond >= 0;
+        float inner = 110f * k, outer = 121f * k;
+        scene.arc(cx, cy, inner, outer, 0f, 360f, FACE_TRACK);
+        for (int i = 0; i < 60; i++) {
+            boolean hour = i % 5 == 0;
+            scene.radial(cx, cy, i * 6f, 130f * k, (hour ? 146f : 138f) * k,
+                (hour ? 3f : 2f) * k, hour ? ThemePalette.TEXT : ThemePalette.FAINT);
+        }
+        if (has) scene.arc(cx, cy, inner, outer, 0f, Math.max(0.5f, (data.clockSecond % 60) * 6f), palette.accent);
+        scene.text(data.clockText, cx, cy + 24f * k, faceFit(data.clockText, 84f * k, 190f * k, k),
+            ThemeScene.CENTER, has ? ThemePalette.TEXT : FACE_UNIT);
+        if (has) scene.text(data.clockSeconds, cx, cy + 67f * k, 26f * k, ThemeScene.CENTER, FACE_UNIT);
+    }
+
+    private static void faceShift(ThemeScene scene, ThemeData data, ThemePalette palette, float cx, float cy, float k) {
+        ThemeData.Cell cell = data.cell(0);
+        float outer = FACE_OUTER * k, w = FACE_WIDTH * k, r = outer - w / 2f, inner = outer - w;
+        int warning = data.stage == 2 ? ThemePalette.HOT : data.stage == 1 ? ThemePalette.WARN : 0;
+        cell.color = warning;
+        ThemeKit.ring(scene, cell, palette, cx, cy, r, w, false);
+        scene.arc(cx, cy, outer + 4f * k, outer + 9f * k, ThemeKit.ringAngle((float) data.redline), ThemeKit.ringAngle(1f), ThemePalette.HOT);
+        for (int i = 0; i <= 8; i++) {
+            scene.radial(cx, cy, ThemeKit.ringAngle(i / 8f), outer + 13f * k, outer + 21f * k, 2.5f * k, ThemePalette.FAINT);
+        }
+        float unit = 24f * k;
+        scene.numberUnit(data.speedText, data.speedUnit, cx, cy + 20f * k,
+            faceFigure(data.speedText, data.speedUnit, unit, 85f * k, inner, k), unit, ThemeScene.CENTER, ThemePalette.TEXT, FACE_UNIT);
+        scene.text(data.cue, cx, cy - 54f * k, faceFit(data.cue, 30f * k, 136f * k, k), ThemeScene.CENTER, ThemePalette.HOT);
+        scene.numberUnit(cell.text, cell.unit, cx, cy + 61f * k, 32f * k, 24f * k,
+            ThemeScene.CENTER, warning != 0 ? warning : FACE_UNIT, FACE_UNIT);
+        if (data.showScale && !cell.minText.isEmpty()) {
+            scene.text(cell.minText, cx - 96f * k, cy + 116f * k, 24f * k, ThemeScene.CENTER, FACE_UNIT);
+            scene.text(cell.maxText, cx + 96f * k, cy + 116f * k, 24f * k, ThemeScene.CENTER, FACE_UNIT);
+        }
+    }
+
     /** ThemeKit.fitSize with the smallest size scaled with the face (16 px on the 362 px reference face), so a smaller face keeps its text inside the ring. */
     private static float faceFit(String text, float size, float maxWidth, float k) {
         float width = ThemeScene.width(text, size);
@@ -327,20 +394,25 @@ final class ThemeRing {
 
     private static void gmeter(ThemeScene scene, ThemeData data, ThemePalette palette, ThemeData.Words words, int width) {
         float cx = width / 2f, cy = 256f, r = 118f;
+        boolean has = gmeterPlot(scene, data, palette, cx, cy, r, 1f, ThemePalette.TRACK, true);
+        scene.numberUnit(data.cell(0).text, data.cell(0).unit, cx, 448f, 72f, 28f, ThemeScene.CENTER, has ? ThemePalette.TEXT : ThemePalette.CAPTION, ThemePalette.CAPTION);
+    }
+
+    private static boolean gmeterPlot(ThemeScene scene, ThemeData data, ThemePalette palette, float cx, float cy, float r, float k, int grid, boolean outerRing) {
         float scale = r / 1.2f;
-        scene.arc(cx, cy, r - 3f, r + 3f, 0f, 360f, ThemePalette.TRACK);
-        scene.arc(cx, cy, r * 0.5f - 1.5f, r * 0.5f + 1.5f, 0f, 360f, ThemePalette.TRACK);
-        scene.rect(cx - 1f, cy - r, 2f, 2 * r, ThemePalette.TRACK);
-        scene.rect(cx - r, cy - 1f, 2 * r, 2f, ThemePalette.TRACK);
+        if (outerRing) scene.arc(cx, cy, r - 3f * k, r + 3f * k, 0f, 360f, grid);
+        scene.arc(cx, cy, r * 0.5f - 1.5f * k, r * 0.5f + 1.5f * k, 0f, 360f, grid);
+        scene.rect(cx - k, cy - r, 2f * k, 2 * r, grid);
+        scene.rect(cx - r, cy - k, 2 * r, 2f * k, grid);
         boolean has = Double.isFinite(data.lateral) && Double.isFinite(data.longitudinal);
         if (has) {
             float x = cx + (float) Math.max(-1.2, Math.min(1.2, data.lateral)) * scale;
             float y = cy - (float) Math.max(-1.2, Math.min(1.2, data.longitudinal)) * scale;
-            scene.line(cx, cy, x, y, 4f, palette.mid);
-            scene.arc(x, y, 0f, 14f, 0f, 360f, palette.accent);
-            scene.arc(x, y, 0f, 6f, 0f, 360f, ThemePalette.TEXT);
+            scene.line(cx, cy, x, y, 4f * k, palette.mid);
+            scene.arc(x, y, 0f, 14f * k, 0f, 360f, palette.accent);
+            scene.arc(x, y, 0f, 6f * k, 0f, 360f, ThemePalette.TEXT);
         }
-        scene.numberUnit(data.cell(0).text, data.cell(0).unit, cx, 448f, 72f, 28f, ThemeScene.CENTER, has ? ThemePalette.TEXT : ThemePalette.CAPTION, ThemePalette.CAPTION);
+        return has;
     }
 
     private static void compass(ThemeScene scene, ThemeData data, ThemePalette palette, ThemeData.Words words, int width) {

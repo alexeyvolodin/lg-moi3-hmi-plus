@@ -9,7 +9,7 @@ package moi3.performance;
  * (x per slot, y 489, rotated -77.5 degrees, -90 degrees in the last slot); display 0 draws its art 105 px left of
  * the screen and its canvas 18 px left of the view (the gate's -18 shift).
  *
- * compute() returns a uniform scale plus an optional shear (Bars rows follow the lean, Ring and the tyre block are not sheared) and
+ * compute() returns a uniform scale plus an optional shear (Bars follow the lean, Ring stays upright) and
  * offsets, chosen so that the measured extent of the layout (ThemeProfile) stays inside the slot's safe area.
  * Pure arithmetic, no allocation, no MIB types.
  */
@@ -40,8 +40,9 @@ final class ThemeFit {
     static final float[] CLIP_RIGHT = {1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 557f};
     /** Canvas origin in V (x of canvas pixel 0). */
     static final float[] ORIGIN = {-18f, 0f, 0f, 0f, 0f, 0f};
-    /** Shear of Bars rows (px per px): the average lean of the slot's two edges. */
-    static final float[] SHEAR = {0.109f, 0.2174f, 0.2174f, 0.2174f, 0.2174f, 0.109f};
+    /** Lean of the factory artwork (px per px), measured on the oblique alpha edges of each shape.
+     * The outermost tiles have one vertical screen edge, which must not contribute to the bar angle. */
+    static final float[] SHEAR = {0.2171f, 0.2165f, 0.2163f, 0.2163f, 0.2165f, 0.2161f};
 
     private ThemeFit() {
     }
@@ -72,8 +73,8 @@ final class ThemeFit {
         float room = Math.max(120f, h - BOTTOM - topY);
         float yc = topY + room / 2f;
         float maxScale = Math.min(1f, room / (DY1 - DY0));
-        // Bars rows follow the lean of the slot; the tyre block keeps its two columns upright so both rows share one x.
-        float shear = bars && layout != ThemeData.TYRES ? SHEAR[slot] : 0f;
+        // All Bars layouts use the actual slanted art edge, including the tyre block.
+        float shear = bars ? SHEAR[slot] : 0f;
         float[] left = ThemeProfile.left(bars, layout), right = ThemeProfile.right(bars, layout);
         float band = (DY1 - DY0) / BANDS;
         // Largest scale in [MIN_SCALE, maxScale] with a feasible horizontal offset (feasibility only shrinks as the scale grows).

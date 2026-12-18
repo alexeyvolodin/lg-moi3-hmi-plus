@@ -130,7 +130,7 @@ final class ThemeBars {
         float[] tops = {ThemeKit.TOP + 8f, ThemeKit.TOP + 8f + 176f};
         for (int i = 0; i < 4; i++) {
             ThemeData.Cell c = data.cell(i);
-            // Two upright columns (the fit does not shear this block), so both rows start at the same x.
+            // Both rows share the same design columns; ThemeFit aligns them with the tile's slant.
             float x = L + (i % 2) * (cell + gap), top = tops[i / 2];
             scene.text(c.label, x, top + 22f, ThemeKit.fitSize(c.label, 24f, cell), ThemeScene.LEFT, ThemePalette.CAPTION);
             float size = 56f, baseline = top + 22f + size;

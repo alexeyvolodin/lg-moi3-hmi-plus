@@ -1,6 +1,6 @@
 ![HMI+](images/hmi-plus-header.png)
 
-# HMI+ v1.21 Beta
+# HMI+ v1.3 development
 
 HMI+ brings features we believe should have been there from the factory to the MOI3 infotainment system in SEAT and CUPRA cars. We aim to stay as close as possible to the factory look and feel, using native controls, layouts and interactions so the additions feel at home.
 
@@ -8,7 +8,7 @@ This beta brings together custom desktop instruments, Android Auto maps in the d
 
 [Download HMI+ from Releases](https://github.com/jilleb/lg-moi3-hmi-plus/releases) · [Explore the full feature gallery](FEATURES.MD) · [Build guide](BUILD.md) · [Extend HMI+](docs/EXTENDING.md) · [How vehicle data reaches the tiles](docs/VEHICLE-DATA.md)
 
-See the [v1.21 Beta release notes and USB53 source checks](docs/releases/usb53.md). The source in this checkout targets USB53.
+See the [v1.21 Beta release notes and USB53 source checks](docs/releases/usb53.md). The `v1.3` development source is based on the internal USB67 reference and subsequent tile presentation changes.
 
 ## Support the development of this repository
 

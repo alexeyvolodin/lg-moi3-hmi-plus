@@ -20,6 +20,9 @@ final class ThemePanel {
     private static final int TEXT_BOX = 440;
     final int kind, width, display;
     final StaticImage canvas;
+    private final StaticImage instrumentArtwork;
+    private DialFace artworkFace;
+    private boolean artworkAvailable;
     final TextArea[] texts = new TextArea[ThemeScene.MAX_LABELS];
     final ThemeScene scene = new ThemeScene();
     final ThemeData data = new ThemeData();
@@ -38,6 +41,9 @@ final class ThemePanel {
         this.kind = kind;
         this.width = width;
         this.display = display;
+        instrumentArtwork = ThemeLayouts.instrumentFace(kind)
+            ? ClusterPixelControl.image("Theme_InstrumentFace", new Image(), Color.WHITE, x, 0, 0, 0) : null;
+        if (instrumentArtwork != null) instrumentArtwork.set_visible(false);
         canvas = ClusterPixelControl.image("Theme_Canvas", new Image(), Color.WHITE, x, 0, width, ThemeFit.DESIGN_HEIGHT);
         canvas.setUI(ui);
         canvas.set_visible(false);
@@ -68,6 +74,7 @@ final class ThemePanel {
     /** Builds the panel and adds its widgets (canvas first, then the label pool) to out. */
     static ThemePanel create(int kind, int width, int x, TextAreaModel labelStyle, int display, List<WidgetModel> out) {
         ThemePanel panel = new ThemePanel(kind, width, x, labelStyle, display);
+        if (panel.instrumentArtwork != null) out.add(panel.instrumentArtwork);
         out.add(panel.canvas);
         for (TextArea text : panel.texts) out.add(text);
         return panel;
@@ -79,7 +86,7 @@ final class ThemePanel {
 
     /** Widgets this panel adds to its page: the canvas and the label pool. */
     int widgetCount() {
-        return 1 + texts.length;
+        return 1 + texts.length + (instrumentArtwork == null ? 0 : 1);
     }
 
     /** Shows the canvas; the flag is set only once the canvas accepted it, so a failure leaves the panel inactive. */
@@ -98,6 +105,13 @@ final class ThemePanel {
             canvas.set_visible(false);
         } catch (RuntimeException | LinkageError failure) {
             TileFailures.once("hide canvas", "tile theme canvas could not be hidden", failure);
+        }
+        if (instrumentArtwork != null) {
+            try {
+                instrumentArtwork.set_visible(false);
+            } catch (RuntimeException | LinkageError failure) {
+                TileFailures.once("hide instrument face", "tile theme instrument face could not be hidden", failure);
+            }
         }
         for (int i = 0; i < texts.length; i++) {
             try {
@@ -138,6 +152,7 @@ final class ThemePanel {
      */
     boolean refresh(boolean bars, int itemWidth, int itemHeight, int top, float faceSize, float faceX, float faceY, boolean pageDots) {
         boolean face = faceSize > 0f && !bars;
+        DialFace instrumentFace = face && instrumentArtwork != null ? TileThemeSettings.dialFace() : DialFace.BLANK;
         int w = itemWidth > 0 ? itemWidth : width, h = itemHeight > 0 ? itemHeight : ThemeFit.DESIGN_HEIGHT;
         if (ui.failed()) throw new IllegalStateException("canvas failed");
         // Nothing the scene depends on changed since the last build: keep what is on screen.
@@ -156,11 +171,15 @@ final class ThemePanel {
             signature = ThemeData.mix(signature, Float.floatToIntBits(faceSize));
             signature = ThemeData.mix(signature, Float.floatToIntBits(faceX));
             signature = ThemeData.mix(signature, Float.floatToIntBits(faceY));
+            signature = ThemeData.mix(signature, instrumentFace.ordinal());
         }
         if (built && signature == lastSignature) return false;
         if (canvas.get_width() != w) canvas.set_width(w);
         if (canvas.get_height() != h) canvas.set_height(h);
-        if (face) {
+        boolean instrumentFaceReady = applyInstrumentArtwork(instrumentFace, faceSize, faceX, faceY);
+        if (instrumentFaceReady) {
+            ThemeRing.buildInstrumentFace(scene, data, palette, instrumentFace, faceX, faceY, faceSize);
+        } else if (face && instrumentArtwork == null) {
             ThemeRing.buildFace(scene, data, palette, TileTheme.WORDS, faceX, faceY, faceSize);   // no fit: the dial is where the standard page has it
         } else {
             if (bars) ThemeBars.build(scene, data, palette, TileTheme.WORDS, w);
@@ -175,6 +194,28 @@ final class ThemePanel {
         lastSignature = signature;
         built = true;
         return labels || changed;
+    }
+
+    /** Positions the same selected artwork as the standard dial, behind the Ring instrument's scene. */
+    private boolean applyInstrumentArtwork(DialFace face, float size, float cx, float cy) {
+        if (instrumentArtwork == null) return false;
+        if (face != artworkFace) {
+            artworkFace = face;
+            Image image = TileIcons.dialFace(face);
+            artworkAvailable = image != null;
+            instrumentArtwork.set_image(artworkAvailable ? image : new Image());
+        }
+        boolean visible = face != DialFace.BLANK && artworkAvailable;
+        if (visible) {
+            int diameter = Math.round(size);
+            int x = canvas.get_x() + Math.round(cx - size / 2f), y = Math.round(cy - size / 2f);
+            if (instrumentArtwork.get_x() != x) instrumentArtwork.set_x(x);
+            if (instrumentArtwork.get_y() != y) instrumentArtwork.set_y(y);
+            if (instrumentArtwork.get_width() != diameter) instrumentArtwork.set_width(diameter);
+            if (instrumentArtwork.get_height() != diameter) instrumentArtwork.set_height(diameter);
+        }
+        if (instrumentArtwork.is_visible() != visible) instrumentArtwork.set_visible(visible);
+        return visible || face.vectorFill();
     }
 
     private boolean applyLabels() {

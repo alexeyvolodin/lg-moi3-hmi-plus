@@ -47,15 +47,13 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
     private int builtIndicatorColor;
     private PolyLineDrawable line;
     private EllipseDrawable ellipse;
-    private OffscreenDrawable faceLayer,scaleTickLayer;
+    private OffscreenDrawable faceLayer;
     private DialFace artworkFace;
     private Image artworkImage;
     private ScaleImageDrawable artworkDrawable;
     private DialFace builtFace;
     private boolean builtFaceOnly;
     private boolean faceDirty=true;
-    private boolean fillArc;
-    private FillArcMesh fillMesh;
     private FillArcMesh discMesh;
     private double minimum=Double.NaN,maximum=Double.NaN;
     private List<VectorDial.Shape> extrema;
@@ -68,7 +66,7 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
     private volatile boolean faceOnly;
     /**
      * Face-only mode (Ring theme on a dial face): only the face (art or vector fill) and its marks are drawn; no min/max marks,
-     * no needle, no fill arc, no cap. Returns whether the mode changed; the next paint rebuilds the geometry.
+     * no needle or cap. Returns whether the mode changed; the next paint rebuilds the geometry.
      */
     public boolean setFaceOnly(boolean on){
         if(on==faceOnly)return false;
@@ -83,9 +81,7 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
         disposeDrawable((Drawable)line);line=null;
         disposeDrawable((Drawable)ellipse);ellipse=null;
         disposeDrawable((Drawable)faceLayer);faceLayer=null;
-        disposeDrawable((Drawable)scaleTickLayer);scaleTickLayer=null;
         disposeDrawable(artworkDrawable);artworkDrawable=null;artworkFace=null;artworkImage=null;
-        if(fillMesh!=null){fillMesh.mesh.dispose();fillMesh=null;}
         if(discMesh!=null){discMesh.mesh.dispose();discMesh=null;}
         dial=null;extrema=null;builtSize=-1;faceDirty=true;
         super.deInit();
@@ -111,9 +107,6 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
             builtFace=face;
             builtFaceOnly=faceOnly;
             if(dial==null)return;
-            // Face only: the scale ticks stay in the face layer (the fill arc would draw them in a layer of their own above the fill).
-            fillArc=!faceOnly&&dial.supportsFillArc()&&TileThemeSettings.pointerType()==TileThemeSettings.FILL_ARC;
-            if(fillMesh!=null)fillMesh.angle=Float.NaN;
         }
         float cx=width/2f,cy=height/2f;
         try{
@@ -125,7 +118,6 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
             }
             if(VectorDial.classOf(gauge).equals("gmeter"))paintGMeter(g,(InstrumentsModel)model,cx,cy,alpha);
             else paintPointer(g,model,cx,cy,alpha);
-            if(scaleTickLayer!=null){scaleTickLayer.setAlpha(alpha);scaleTickLayer.draw();}
             drawShapes(g,dial.foreground,cx,cy,alpha);
         }catch(DrawableException failure){logDrawableError(failure);}
     }
@@ -156,17 +148,11 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
     }
 
     private void paintFace(Graphics3D g,int width,int height,float cx,float cy,float alpha)throws DrawableException {
-        if(faceDirty||faceLayer==null||!faceLayer.isValid()||faceLayer.getSourceWidth()!=width||faceLayer.getSourceHeight()!=height
-                ||(scaleTickLayer!=null&&!scaleTickLayer.isValid())){
+        if(faceDirty||faceLayer==null||!faceLayer.isValid()||faceLayer.getSourceWidth()!=width||faceLayer.getSourceHeight()!=height){
             faceDirty=true;
             disposeDrawable((Drawable)faceLayer);faceLayer=null;
-            disposeDrawable((Drawable)scaleTickLayer);scaleTickLayer=null;
             faceLayer=AbstractWidgetUI.OffscreenDrawableHelper.createOffscreenDrawable(g,"VectorFace",width,height,false);
-            cacheLayer(g,faceLayer,fillArc?dial.faceWithoutScaleTicks():dial.face,cx,cy);
-            if(fillArc&&!dial.scaleTicks().isEmpty()){
-                scaleTickLayer=AbstractWidgetUI.OffscreenDrawableHelper.createOffscreenDrawable(g,"VectorScaleTicks",width,height,false);
-                cacheLayer(g,scaleTickLayer,dial.scaleTicks(),cx,cy);
-            }
+            cacheLayer(g,faceLayer,dial.face,cx,cy);
             faceDirty=false;
         }
         if(builtFace!=null&&builtFace.vectorFill()){
@@ -189,10 +175,6 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
 
     private void paintPointer(Graphics3D g,AbstractInstrumentsModel model,float cx,float cy,float alpha)throws DrawableException {
         if(model.get_pointerIdx()!=0)return;
-        if(fillArc){
-            paintFillArc(g,model.getInternalAngle(),cx,cy,alpha);
-            return;
-        }
         if(dial.pointer.isEmpty())return;
         g.pushMatrix(Graphics3D.Matrix.VIEW);
         try{
@@ -200,18 +182,6 @@ public final class VectorInstrumentsUI extends AbstractInstrumentsUI {
             g.rotateMatrix(Graphics3D.Matrix.VIEW,model.getInternalAngle(),0f,0f,1f);
             drawShapes(g,dial.pointer,0f,0f,alpha);
         }finally{g.popMatrix(Graphics3D.Matrix.VIEW);}
-    }
-
-    private void paintFillArc(Graphics3D g,float angle,float cx,float cy,float alpha)throws DrawableException {
-        try{
-            if(fillMesh==null||fillMesh.angle!=angle){
-                VectorDial.FillArc arc=dial.fillArc(angle);
-                if(arc==null)return;
-                if(fillMesh==null)fillMesh=new FillArcMesh(g.getMeshManager());
-                fillMesh.upload(arc,angle);
-            }
-            fillMesh.draw(g,cx,cy,alpha);
-        }catch(GraphicsException failure){throw new DrawableException(failure);}
     }
 
     /** Filled triangle strip, drawn with the same colour effect as the other native dial shapes. */

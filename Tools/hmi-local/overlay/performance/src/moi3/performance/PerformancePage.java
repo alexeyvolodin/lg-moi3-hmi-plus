@@ -22,6 +22,7 @@ import de.vw.mib.widgets.SkinHelper;
 import de.vw.mib.widgets.SequencedImage;
 import de.vw.mib.widgets.StaticImage;
 import de.vw.mib.widgets.TextArea;
+import de.vw.mib.widgets.TransformContainer;
 import de.vw.mib.widgets.interfaces.WidgetCloneFactory;
 import de.vw.mib.widgets.interfaces.WidgetCloneable;
 import de.vw.mib.widgets.internal.ServiceManager;
@@ -43,12 +44,14 @@ import de.vw.mib.widgets.params.ListItemParams;
 import de.vw.mib.widgets.params.SequencedImageParams;
 import de.vw.mib.widgets.params.StaticImageParams;
 import de.vw.mib.widgets.params.TextAreaParams;
+import de.vw.mib.widgets.params.TransformContainerParams;
 import de.vw.mib.widgets.ui.CarImageUI;
 import de.vw.mib.widgets.ui.ContainerUI;
 import de.vw.mib.widgets.ui.ListItemUI;
 import de.vw.mib.widgets.ui.SequencedImageUI;
 import de.vw.mib.widgets.ui.StaticImageUI;
 import de.vw.mib.widgets.ui.TextAreaUI;
+import de.vw.mib.widgets.ui.TransformContainerUI;
 import de.vw.mib.widgets.ui.WidgetUI;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -104,8 +107,9 @@ final class PerformancePage {
     private static final int TYRE_CAR_HEIGHT = 330;
     // The factory bitmap has more transparent padding above the car than below it.
     private static final int TYRE_CAR_PADDING_OFFSET = 27;
+    private static final int TYRE_CAR_PIVOT_Y = TYRE_CAR_HEIGHT / 2 + TYRE_CAR_PADDING_OFFSET;
     private static final int TYRE_READOUT_WIDTH = 184;
-    private static final int TYRE_READOUT_CLEARANCE = 68;
+    private static final int TYRE_READOUT_CLEARANCE = 64;
 
     PerformancePage() {
     }
@@ -371,13 +375,13 @@ final class PerformancePage {
     }
 
     /** The overhead ego vehicle from the factory parking-assist screen. */
-    private static CarImage tyreCar(int centerX) {
+    private static TransformContainer tyreCar(int centerX, int display) {
         ImageManager images = ServiceManager.imageManager;
         if (images == null || ServiceManager.configurationManager == null) return null;
         CarImageParams params = new CarImageParams();
         params.layoutable = false;
-        params.x = centerX - TYRE_CAR_WIDTH / 2;
         params.width = TYRE_CAR_WIDTH;
+        params.height = TYRE_CAR_HEIGHT;
         params.scaleMode = CommonImageModel.SCALE_MODE_FIT;
         String carPath = SkinHelper.getRelativeCarSpecificWidgetDataPath(SkinHelper.WIDGET_ID_CAR_IMAGE, TYRE_CAR_IMAGE);
         if (hasTyreCarImage(images, carPath)) {
@@ -392,7 +396,49 @@ final class PerformancePage {
         CarImage car = new CarImage();
         car.init(params, "Tyres_Car", 0);
         car.setUI(new CarImageUI());
-        return car;
+        TransformContainerParams rotated = new TransformContainerParams();
+        rotated.layoutable = false;
+        rotated.x = centerX - TYRE_CAR_WIDTH / 2;
+        rotated.width = TYRE_CAR_WIDTH;
+        rotated.height = TYRE_CAR_HEIGHT;
+        rotated.pivotX = 0.5f;
+        rotated.pivotY = (float) TYRE_CAR_PIVOT_Y / TYRE_CAR_HEIGHT;
+        rotated.rotationZ = tyreSlantAngle(display);
+        TransformContainer container = new TransformContainer();
+        container.init(rotated, "Tyres_SlantedCar", 0);
+        container.setUI(new TransformContainerUI());
+        container.setChildren(new WidgetModel[]{car});
+        return container;
+    }
+
+    static float tyreSlantAngle(int display) {
+        return (float) Math.toDegrees(Math.atan(ThemeFit.SHEAR[ThemeFit.slot(display)]));
+    }
+
+    private static int tyreAxle(int wheel) {
+        return TYRE_CAR_HEIGHT * (wheel < 2 ? 49 : 91) / 100;
+    }
+
+    /** A horizontal readout moves along the same slant as the car's centreline. */
+    static int tyreLeanOffset(int display, int yFromPivot) {
+        return Math.round(-ThemeFit.SHEAR[ThemeFit.slot(display)] * yFromPivot);
+    }
+
+    /** Work in the factory view's coordinates, including the cropped outer tile canvases. */
+    static int tyreReadoutWidth(int display, int centerX, int viewOffset, int height) {
+        int slot = ThemeFit.slot(display);
+        int carTop = (height - TYRE_CAR_HEIGHT) / 2 - TYRE_CAR_PADDING_OFFSET;
+        float width = TYRE_READOUT_WIDTH;
+        for (int wheel = 0; wheel < 4; wheel += 2) {
+            int axle = tyreAxle(wheel), top = carTop + axle - 25, bottom = top + 50;
+            int center = centerX + viewOffset + tyreLeanOffset(display, axle - TYRE_CAR_PIVOT_Y);
+            float left = Math.max(ThemeFit.CLIP_LEFT[slot], ThemeFit.LEFT_A[slot] + ThemeFit.LEFT_B[slot] * top);
+            float right = Math.min(ThemeFit.CLIP_RIGHT[slot], ThemeFit.RIGHT_A[slot] + ThemeFit.RIGHT_B[slot] * bottom);
+            if (wheel >= 2) right = Math.min(right, ThemeFit.DOTS_A[slot] + ThemeFit.DOTS_B[slot] * bottom);
+            width = Math.min(width, Math.min(center - TYRE_READOUT_CLEARANCE - left - 8,
+                right - center - TYRE_READOUT_CLEARANCE - 8));
+        }
+        return Math.max(16, (int) Math.floor(width));
     }
 
     private static boolean hasTyreCarImage(ImageManager images, String path) {
@@ -660,7 +706,7 @@ final class PerformancePage {
             // The two outer tiles are clipped at the screen edge opposite the slanted border.
             int edgeAdjustment = displayPosition == 0 ? -24 : displayPosition == 5 ? 24 : 0;
             int centerX = n2 / 2 + dialShift - 60 + edgeAdjustment;
-            performanceItem.tyreCar = tyreCar(centerX);
+            performanceItem.tyreCar = tyreCar(centerX, displayPosition);
             if (performanceItem.tyreCar != null) {
                 arrayList.add(performanceItem.tyreCar);
                 performanceItem.tyreTemperatures = new TextArea[4];
@@ -668,10 +714,13 @@ final class PerformancePage {
                 sharedUnit.set_alignmentHorizontal(1);
                 performanceItem.tyreSharedUnit = sharedUnit;
                 arrayList.add(sharedUnit);
-                int width = Math.min(TYRE_READOUT_WIDTH, Math.min(centerX, n2 - centerX) - TYRE_READOUT_CLEARANCE - 8);
+                int frontOffset = tyreLeanOffset(displayPosition, tyreAxle(0) - TYRE_CAR_PIVOT_Y);
+                int rearOffset = tyreLeanOffset(displayPosition, tyreAxle(2) - TYRE_CAR_PIVOT_Y);
+                int width = tyreReadoutWidth(displayPosition, centerX, 60 - dialShift, n3);
                 performanceItem.tyreReadoutWidth = width;
                 for (int i = 0; i < POSITIONS.length; i++) {
-                    int x = i % 2 == 0 ? centerX - TYRE_READOUT_CLEARANCE - width : centerX + TYRE_READOUT_CLEARANCE;
+                    int axleCenter = centerX + (i < 2 ? frontOffset : rearOffset);
+                    int x = i % 2 == 0 ? axleCenter - TYRE_READOUT_CLEARANCE - width : axleCenter + TYRE_READOUT_CLEARANCE;
                     TextArea pressure = PerformancePage.text("Tyres_Pressure_" + i, "--", x, 0, width, 50, factoryTextStyles.unit);
                     TextArea target = PerformancePage.text("Tyres_Target_" + i, "", x, 0, width, 50, factoryTextStyles.unit);
                     TextArea unit = PerformancePage.text("Tyres_Unit_" + i, "", x, 0, width, 44, factoryTextStyles.unit);
@@ -911,7 +960,7 @@ final class PerformancePage {
         TextArea[] labels;
         TextArea[] units;
         TextArea[] tyres;
-        CarImage tyreCar;
+        TransformContainer tyreCar;
         TextArea[] tyreLabels;
         TextArea[] tyreUnits;
         TextArea[] tyreTargets,tyreTemperatures;
@@ -1020,8 +1069,12 @@ final class PerformancePage {
                 int carTop = (get_height() - TYRE_CAR_HEIGHT) / 2 - TYRE_CAR_PADDING_OFFSET;
                 tyreCar.set_y(carTop);
                 tyreCar.set_height(TYRE_CAR_HEIGHT);
+                int unitY = get_height() - 90;
+                int centerX = tyreCar.get_x() + TYRE_CAR_WIDTH / 2;
+                tyreSharedUnit.set_y(unitY);
+                tyreSharedUnit.set_x(centerX - 60 + tyreLeanOffset(themeDisplay, unitY + 22 - carTop - TYRE_CAR_PIVOT_Y));
                 for (int i = 0; i < tyres.length; i++) {
-                    int axleY = carTop + TYRE_CAR_HEIGHT * (i < 2 ? 49 : 91) / 100;
+                    int axleY = carTop + tyreAxle(i);
                     tyres[i].set_y(axleY - 25);
                     tyreTargets[i].set_y(axleY - 25);
                     tyreUnits[i].set_y(axleY + 21);

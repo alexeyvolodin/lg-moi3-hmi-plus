@@ -38,9 +38,8 @@ final class ThemeLayouts {
     /**
      * Ring on a dial face: the Ring theme with a dial face chosen in the settings draws its ring on the standard dial of a
      * single-value dial page (temperatures and the scalar gauges), inside the printed ticks. Everything else keeps the plain Ring:
-     * the steering style gauges (their scale has another shape), the pages of several values and the pages with another kind of
-     * reading (g-meter, compass, clock, altitude, shift light, launch and audio), none of which is a single-value dial with
-     * printed ticks. vectorDial says the page has a dial drawn by VectorInstrumentsUI (the face is that dial).
+     * the steering style gauges, pages of several values and other instruments. The G-meter, Shift light and Clock use
+     * their own artwork and scales in ThemePanel. vectorDial says the page has a dial drawn by VectorInstrumentsUI.
      */
     static boolean faceMode(int theme, int kind, DialFace face, boolean vectorDial) {
         if (theme != TileThemeSettings.THEME_RING || !vectorDial || face == null || face == DialFace.BLANK || kind < 0) return false;
@@ -49,6 +48,11 @@ final class ThemeLayouts {
         if (layout != ThemeData.SCALAR) return false;
         String gauge = ThemeRegistry.gauge(kind);
         return gauge != null && "scalar".equals(VectorDial.classOf(gauge));
+    }
+
+    static boolean instrumentFace(int kind) {
+        int layout = layoutOf(kind);
+        return layout == ThemeData.GMETER || layout == ThemeData.SHIFT || layout == ThemeData.CLOCK;
     }
 
     static boolean supports(int kind) {
