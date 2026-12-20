@@ -46,6 +46,9 @@ final class HmiMonitorPage {
 
     private HmiMonitorPage() { }
 
+    /** Latest sample of the shared sampler (read by the optional tile theme). */
+    static HmiMonitorReadings.Snapshot latestSnapshot() { return latest; }
+
     static synchronized void visible(boolean visible) {
         if (visible == (sampler != null)) return;
         if (!visible) {
@@ -83,8 +86,8 @@ final class HmiMonitorPage {
         int top = DialLayout.topBelowTitle(title.get_y(), title.get_height(), title.get_lineSpacing()) + 8;
         int panelWidth = right - left;
         int rowPitch = 48;
-        int rowTop = height - 23 - rowPitch * METRICS.length;
-        int plotTop = top + 110;
+        int rowTop = height - 23 - rowPitch * (METRICS.length - 1);
+        int plotTop = top + 150;
 
         StaticImageParams params = new StaticImageParams();
         params.x = left;
@@ -107,7 +110,7 @@ final class HmiMonitorPage {
         int valueWidth = 94;
         int valueLeft = right - 30 - valueWidth;
         for (int i = 0; i < METRICS.length; i++) {
-            int y = rowTop + rowPitch * i;
+            int y = i == 0 ? top + 103 : rowTop + rowPitch * (i - 1);
             labels[i] = text(widgets, METRICS[i] + "Label", left, y, valueLeft - left - 9, 44, unitStyle, 30, 0);
             values[i] = text(widgets, METRICS[i] + "Value", valueLeft, y, valueWidth, 44, valueStyle, 31, 2);
         }
@@ -159,7 +162,8 @@ final class HmiMonitorPage {
             if (languageRevision != language) {
                 languageRevision = language;
                 uptimeLabel.set_text(TileText.text("tile.monitor.uptime"));
-                for (int i = 0; i < labels.length; i++) labels[i].set_text(TileText.text("tile.monitor." + METRICS[i]));
+                labels[0].set_text(TileText.text("tile.monitor.cpu") + " · " + TileText.format("scope.duration", HmiMonitorReadings.HISTORY_LENGTH));
+                for (int i = 1; i < labels.length; i++) labels[i].set_text(TileText.text("tile.monitor." + METRICS[i]));
             }
             HmiMonitorReadings.Snapshot current = latest;
             if (current == rendered) return;
@@ -180,6 +184,7 @@ final class HmiMonitorPage {
             status.setProperty(prefix + "monitor.uptimeReadout", uptime.get_text());
             status.setProperty(prefix + "monitor.uptimeWidth", Integer.toString(uptime.get_width()));
             status.setProperty(prefix + "monitor.cpu", percent(current.cpu));
+            status.setProperty(prefix + "monitor.chartLabel", labels[0].get_text());
             status.setProperty(prefix + "monitor.memory", percent(current.memory));
             status.setProperty(prefix + "monitor.storage", percent(current.storage));
             status.setProperty(prefix + "monitor.heap", percent(current.heap));
@@ -223,7 +228,7 @@ final class HmiMonitorPage {
                 if (divider == null) divider = graphics.getDrawableManager().createRectangleDrawable();
                 divider.setColor(new Color4f(0xFF77797B));
                 divider.setAlpha(alpha * 0.6f);
-                for (int row = 0; row < METRICS.length; row++) {
+                for (int row = 0; row < METRICS.length - 1; row++) {
                     divider.set(0, plotHeight + 4 + row * rowPitch, width, 1);
                     divider.draw();
                 }

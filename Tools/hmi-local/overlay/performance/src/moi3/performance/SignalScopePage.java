@@ -36,7 +36,6 @@ final class SignalScopePage {
     private volatile long frameTime;
     private volatile int seconds;
     private long languageRevision = -1;
-    private Map<?, ?> lastFeed;
     private boolean active;
 
     static int signalCount() { return SignalScopeReadings.size(); }
@@ -99,12 +98,8 @@ final class SignalScopePage {
     void tick(Map<?, ?> feed, String first, String second, int duration, long nowMillis) {
         long revision = HmiLanguage.revision();
         int window = Math.max(1, Math.min(SignalScopeHistory.MAX_SECONDS, duration));
-        // LiveTileSource publishes a fresh map on every successful snapshot.
-        // A failed refresh can leave the preceding map marked VALID.
-        boolean refreshed = feed != lastFeed;
-        lastFeed = feed;
-        updateChannel(0, first, refreshed ? feed : null, nowMillis, revision);
-        updateChannel(1, second, refreshed ? feed : null, nowMillis, revision);
+        updateChannel(0, first, feed, nowMillis, revision);
+        updateChannel(1, second, feed, nowMillis, revision);
         if (window != seconds) {
             time[0].set_text(elapsed(window * 2));
             time[1].set_text(elapsed(window));
@@ -136,7 +131,6 @@ final class SignalScopePage {
     void pause() {
         if (!active) return;
         active = false;
-        lastFeed = null;
         for (int channel = 0; channel < history.length; channel++) {
             history[channel].pause();
             values[channel].set_text(UNAVAILABLE);
@@ -180,39 +174,50 @@ final class SignalScopePage {
             int accent = ShiftLightTheme.accentColor();
             long now = frameTime;
             int window = seconds;
+            int look = TileTheme.chrome(PerformancePage.SIGNAL_SCOPE);
             try {
                 if (rectangle == null) rectangle = graphics.getDrawableManager().createRectangleDrawable();
                 if (stroke == null) stroke = graphics.getDrawableManager().createPolyLineDrawable();
                 rect(left, legendTop + 16, 23, 3, accent, alpha);
-                rect(left, legendTop + 52, 23, 3, SECONDARY, alpha);
-                grid(alpha);
+                rect(left, legendTop + 52, 23, 3, look == 0 ? SECONDARY : ThemePalette.TEXT, alpha);
+                grid(alpha, look);
                 if (window > 0) {
                     if (xs == null) {
                         xs = new float[SignalScopeHistory.CAPACITY];
                         ys = new float[SignalScopeHistory.CAPACITY];
                     }
-                    trace(0, now, window, accent, alpha);
-                    trace(1, now, window, SECONDARY, alpha);
+                    trace(0, now, window, accent, alpha, look);
+                    trace(1, now, window, look == 0 ? SECONDARY : ThemePalette.TEXT, alpha, look);
                 }
             } catch (DrawableException failure) {
                 logDrawableError(failure);
+            } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
+                if (look == 0) throw failure;
+                TileTheme.chromeFailed(PerformancePage.SIGNAL_SCOPE, failure);
             }
         }
 
-        private void grid(float alpha) throws DrawableException {
+        /**
+         * Standard keeps the factory-style grid. Ring draws only the major lines in a brighter tone; Bars keeps the
+         * vertical divisions and draws the horizontal ones as brighter rules.
+         */
+        private void grid(float alpha, int look) throws DrawableException {
+            int color = look == 0 ? GRID : ThemePalette.FAINT;
             for (int division = 0; division <= 8; division++) {
                 int x = left + division * width / 8;
                 boolean major = division % 4 == 0;
-                rect(x, top, 1, height, GRID, alpha * (major ? .70f : .32f));
+                if (look == TileThemeSettings.THEME_RING && !major) continue;
+                rect(x, top, 1, height, color, alpha * (major ? .70f : .32f));
             }
             for (int division = 0; division <= 4; division++) {
                 int y = top + division * height / 4;
                 boolean major = division % 2 == 0;
-                rect(left, y, width + 1, 1, GRID, alpha * (major ? .70f : .32f));
+                if (look == TileThemeSettings.THEME_RING && !major) continue;
+                rect(left, y, width + 1, look == TileThemeSettings.THEME_BARS ? 2 : 1, color, alpha * (major || look == TileThemeSettings.THEME_BARS ? .70f : .32f));
             }
         }
 
-        private void trace(int channel, long now, int window, int color, float alpha) throws DrawableException {
+        private void trace(int channel, long now, int window, int color, float alpha, int look) throws DrawableException {
             int count = history[channel].project(now, window, width, xs, ys);
             int start = 0;
             for (int point = 0; point <= count; point++) {
@@ -226,7 +231,7 @@ final class SignalScopePage {
                     for (int i = 0; i < length; i++) path[i] = point(start + i, channel);
                     stroke.setClosed(false);
                     stroke.setCoordinates2D(path);
-                    stroke.setStrokeWidth(3);
+                    stroke.setStrokeWidth(look == TileThemeSettings.THEME_RING ? 5 : 3);
                     stroke.setColor(new Color4f(color));
                     stroke.setAlpha(alpha);
                     stroke.draw();

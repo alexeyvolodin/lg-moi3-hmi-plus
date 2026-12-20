@@ -2,6 +2,8 @@
 
 Use the source revision, reference package and supplier JARs for the HMI+ build you are working on. The reference package's `HMI+/system/hmi/manifest.json` records the supplier main JAR hash and the shipped module inventory. The release notes below record checksums, any release-specific rebuild commands and the verification results.
 
+For `v1.3` development, the internal USB67 reference has SHA-256 `302f4d4d7a815ba29b1a6eaca036d2cfebe19b53e607d6d9f7481b56b1be77ce`. The experimental CarPlay controller uses the matching installer engine, native cluster helper and receiver assets from that reference package.
+
 ## Set up a local build
 
 - Use Python 3.11 or later and a JDK with a Java 8 compilation target. The shell examples use Linux or WSL Ubuntu.

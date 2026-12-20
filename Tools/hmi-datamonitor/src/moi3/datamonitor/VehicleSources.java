@@ -14,7 +14,7 @@ import java.util.*;
 /** Visibility-owned subscriptions; existing factory DSI notifications are only observed. */
 final class VehicleSources {
     private static final String[] DSI_IDS={"rpm","power","pressure","voltage","gearbox","dsi.power.kw","dsi.pedal","dsi.accel.lateral","dsi.accel.longitudinal","dsi.wheelAngle",
-        DrivingDynamics.SPEED,DrivingDynamics.OVERSTEER,DrivingDynamics.UNDERSTEER};
+        DrivingDynamics.SPEED,DrivingDynamics.CLUSTER_SPEED,DrivingDynamics.OVERSTEER,DrivingDynamics.UNDERSTEER};
     static final Class<?> OBSERVED_LISTENER=DSICarVehicleStatesListener.class;
     final SignalBook book;
     private final DrivingDynamics dynamics;

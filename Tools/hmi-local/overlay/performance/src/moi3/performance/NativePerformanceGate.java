@@ -34,6 +34,8 @@ public final class NativePerformanceGate implements AppUIGate {
     private final CommonHmiServices common;
     private final int slot;private final NativeTileSpec spec;
     private final String name;
+    private final boolean photoTile;
+    private static final int[] PHOTO_SWIPE_PAGES={0,1,2};
     private AppLifecycleService lifecycle;private AppUIService ui;
     private final Map<String,Handler> handlers=new ConcurrentHashMap<String,Handler>();
     private volatile Handler handler;
@@ -56,6 +58,7 @@ public final class NativePerformanceGate implements AppUIGate {
     };
     public NativePerformanceGate(AppDefinition app,AppSystemServices system,StatemachineServices sm,CommonHmiServices common){
         definition=app;this.system=system;this.common=common;slot=app.getAppInstanceId();spec=NativeTileSpec.forApp(app.getAppName());name="Factory"+spec.label+"_"+slot;
+        photoTile="PictureFrame".equals(spec.label);
         viewName=name;
         NativePerformance.gates.put(spec.key(slot),this);
         system.getCioVisualizationRegister().registerRelayService(app,new Visualization());
@@ -132,13 +135,24 @@ public final class NativePerformanceGate implements AppUIGate {
         p.setProperty(prefix+"created",Integer.toString(handler.created));p.setProperty(prefix+"destroyed",Integer.toString(handler.destroyed));
         p.setProperty(prefix+"items",Integer.toString(handler.items.size()));
         if(handler.flow!=null){int count=handler.visiblePages.length==0?0:handler.flow.get_itemCount();
-            p.setProperty(prefix+"pages",Integer.toString(count));p.setProperty(prefix+"selected",Integer.toString(count==0?-1:handler.flow.get_absSelectedIndex()));p.setProperty(prefix+"width",Integer.toString(handler.flow.get_width()));
-            int index=handler.flow.get_absSelectedIndex();if(index>=0&&index<count&&index<handler.visiblePages.length){
+            p.setProperty(prefix+"pages",Integer.toString(count));p.setProperty(prefix+"selected",Integer.toString(count==0?-1:photoTile?0:handler.flow.get_absSelectedIndex()));p.setProperty(prefix+"width",Integer.toString(handler.flow.get_width()));
+            int index=handler.flow.get_absSelectedIndex();
+            if(photoTile)p.setProperty(prefix+"picture.scrollIndex",Integer.toString(index));
+            if(index>=0&&index<count&&index<handler.visiblePages.length){
                 p.setProperty(prefix+"master",handler.flow.getItemMaster(index).get_name());
                 PerformancePage.PerformanceItem painted=null;
-                for(PerformancePage.PerformanceItem item:handler.items)if(item.kind==handler.kindAt(index)&&(painted==null||item.painted>painted.painted))painted=item;
+                for(PerformancePage.PerformanceItem item:handler.items)if(item.kind==handler.kindAt(index)&&(!photoTile||item.photoPosition==index)&&(painted==null||item.painted>painted.painted))painted=item;
                 if(painted!=null){
                     p.setProperty(prefix+"title.visible",Boolean.toString(painted.title.is_visible()));
+                    p.setProperty(prefix+"theme.active",Boolean.toString(painted.themeHidden));
+                    p.setProperty(prefix+"theme.failed",Boolean.toString(TileTheme.failed(painted.kind)));
+                    if(painted.themeHidden&&painted.theme!=null){
+                        ThemeData data=painted.theme.data;
+                        p.setProperty(prefix+"theme.value",data.cell(0).text);
+                        p.setProperty(prefix+"theme.unit",data.cell(0).unit);
+                        p.setProperty(prefix+"theme.speed",data.speedText);
+                        p.setProperty(prefix+"theme.footer",data.footer);
+                    }
                     p.setProperty(prefix+"startup",painted.startup.state().name());
                     p.setProperty(prefix+"loading.frame",Integer.toString(painted.loading.getActiveImageIndex()));
                     if(painted.dial!=null){p.setProperty(prefix+"sweep.seen",Boolean.toString(entrances.contains(painted.kind)));p.setProperty(prefix+"sweep.running",Boolean.toString(painted.dial.is_performEnterAnimation()));p.setProperty(prefix+"sweep.angle",Float.toString(painted.dial.getInternalAngle()));TextArea reading=painted.donorValue!=null?painted.donorValue:painted.voltage;p.setProperty(prefix+"sweep.dataVisible",Boolean.toString(reading!=null&&reading.is_visible()&&reading.get_alpha()>0));}
@@ -163,7 +177,8 @@ public final class NativePerformanceGate implements AppUIGate {
         if(handler==null||handler.flow==null)return;
         int page=active&&handler.visiblePages.length>0?handler.flow.get_absSelectedIndex():-1;
         if(page==entrancePage)return;entrancePage=page;
-        for(PerformancePage.PerformanceItem item:handler.items)item.prepareEntrance(page>=0&&page<handler.visiblePages.length&&item.kind==handler.kindAt(page));
+        for(PerformancePage.PerformanceItem item:handler.items)item.prepareEntrance(page>=0&&page<handler.visiblePages.length&&
+            (photoTile?item.photoPosition==page:item.kind==handler.kindAt(page)));
     }
     void refresh(){
         if(granted&&!canEnter()){
@@ -227,6 +242,7 @@ public final class NativePerformanceGate implements AppUIGate {
         private TransformContainer dotsContainer;
         private final ModelDatapoolObserver proximityObserver=id->updateProximityVisibility();
         private boolean approximated,titlesVisible=true;
+        private int photoPage;
         private StaticImage dotsTrack;
         private Scrollbar dots;
         private View view;private FlowList flow;private NativePerformanceParams params;
@@ -250,8 +266,8 @@ public final class NativePerformanceGate implements AppUIGate {
             vp.viewTypes=system.getViewHandlerServices().getViewTypes().getViewTypes("SEAT_CARINFO_VIEW",new String[]{"TileView"});
             view.init(vp,handlerName,0);view.setUI(new ViewUI());view.setController(new DefaultViewController());
             hiddenPages=TileThemeSettings.hiddenPages();
-            availablePages=spec.visiblePages(0);
-            visiblePages=spec.visiblePages(hiddenPages);
+            availablePages=pages(0);
+            visiblePages=pages(hiddenPages);
             TextArea title=style("title"),value=style("value"),unit=style("unit");
             // Scv__2.getInternalInt(cd,3): factory Driving-data header x by display role.
             try{
@@ -281,12 +297,12 @@ public final class NativePerformanceGate implements AppUIGate {
             masters=new PerformancePage.PerformanceItem[availablePages.length];
             WidgetModel[] reversed=new WidgetModel[masters.length];
             for(int page=0;page<masters.length;page++){
-                masters[page]=item(spec.kind(availablePages[page]));
+                masters[page]=item(photoTile?PerformancePage.PICTURE_FRAME:spec.kind(availablePages[page]),page);
                 reversed[masters.length-1-page]=masters[page];
             }
             updateMasters();
             flow.setChildren(reversed);
-            view.setChildren(availablePages.length>1?new WidgetModel[]{flow,pageDots(display)}:new WidgetModel[]{flow});
+            view.setChildren(!photoTile&&availablePages.length>1?new WidgetModel[]{flow,pageDots(display)}:new WidgetModel[]{flow});
             updateIndicator();
             log("setup");
         }
@@ -331,17 +347,25 @@ public final class NativePerformanceGate implements AppUIGate {
             return container;
         }
         private TextArea style(String template){TextAreaParams p=params.apply(new TextAreaParams(),template);p.text="";TextArea t=new TextArea();t.init(p,"NativePerformanceStyle_"+template,0);return t;}
-        private PerformancePage.PerformanceItem item(int kind){
+        private PerformancePage.PerformanceItem item(int kind,int photoPosition){
             ListItemParams p=params.apply(new ListItemParams(),"item");
             int shift=DialLayout.shift(slot)-DialLayout.itemOffset(width,contentWidth);
             int displayPosition=moi3.ui.TileSlots.display(slot);
             StaticImageModel surface=kind==VehicleReadings.SHIFT_LIGHT?shiftBackground:background;
             PerformancePage.PerformanceItem item=PerformancePage.makeNative(kind,contentWidth,500,styles,surface,shift,displayPosition,p,
-                loadingParams,startup.computeIfAbsent(kind,key->new TileStartup()));
+                loadingParams,startup.computeIfAbsent(kind,key->new TileStartup()),
+                photoTile?common.getSkinImagePool().getImageArray(23):null);
+            item.pageDots=!photoTile&&visiblePages.length>1;
             item.entrances=entrances;
             item.title.set_visible(kind!=PerformancePage.PICTURE_FRAME&&titlesVisible);
+            if(item.pictureFrame!=null){
+                item.photoPosition=photoPosition;
+                item.pictureFrame.previewOffset(() -> pictureOffset(photoPosition,photoPage));
+                item.pictureFrame.proximity(approximated);
+                item.pictureFrame.update();
+            }
             int selected=flow.get_absSelectedIndex();
-            item.prepareEntrance(selected>=0&&selected<visiblePages.length&&kind==kindAt(selected));
+            item.prepareEntrance(selected>=0&&selected<visiblePages.length&&(photoTile?photoPosition==selected:kind==kindAt(selected)));
             // The next tile's diagonal overlaps the left viewport at label height.
             // Authored dial clearance only; preserve the factory title and hosting geometry.
             if(displayPosition==0)for(WidgetModel child:item.content.getChildren()) {
@@ -355,7 +379,8 @@ public final class NativePerformanceGate implements AppUIGate {
         }
         public WidgetCloneable createWidgetCloneable(WidgetCloneable master){
             if(!(master instanceof PerformancePage.PerformanceItem)||!items.contains(master))throw new IllegalArgumentException("Foreign tile clone master");
-            created++;return item(((PerformancePage.PerformanceItem)master).kind);
+            PerformancePage.PerformanceItem source=(PerformancePage.PerformanceItem)master;
+            created++;return item(source.kind,source.photoPosition);
         }
         public void destroyWidgetCloneable(WidgetCloneable clone){if(!items.remove(clone))throw new IllegalArgumentException("Foreign tile clone");destroyed++;}
         public void init(boolean reset){
@@ -389,9 +414,12 @@ public final class NativePerformanceGate implements AppUIGate {
                 dots.set_stepValues(count);
             }
         }
+        /** Tells every page whether this tile shows page dots (more than one visible page), so a themed page keeps the dot column clear only when needed. */
+        private void markPageDots(){boolean dots=!photoTile&&visiblePages.length>1;for(PerformancePage.PerformanceItem item:items)item.pageDots=dots;}
         private void updateProximityVisibility(){
             approximated=common.getGlobalAslDatapool().getBoolean(APPROXIMATED,false);
             if(dotsContainer!=null)dotsContainer.set_visible(visiblePages.length>1&&approximated);
+            for(PerformancePage.PerformanceItem item:items)if(item.pictureFrame!=null)item.pictureFrame.proximity(approximated);
             updateTitleVisibility();
         }
         private void updateTitleVisibility(){
@@ -404,11 +432,12 @@ public final class NativePerformanceGate implements AppUIGate {
             long next=TileThemeSettings.hiddenPages();
             if(next==hiddenPages)return;
             hiddenPages=next;
-            int[] pages=spec.visiblePages(next);
+            int[] pages=pages(next);
             if(Arrays.equals(pages,visiblePages))return;
             restoring=true;
             try{
                 visiblePages=pages;
+                markPageDots();
                 entrancePage=-1;
                 updateMasters();
                 flow.invalidateList();
@@ -426,8 +455,20 @@ public final class NativePerformanceGate implements AppUIGate {
         private void position(int page){
             flow.set_absSelectedIndex(visibleIndex(page));
             flow.setTargetSelectedIndex(flow.get_selectedIndex(),0);
+            if(photoTile)photoPage=flow.get_absSelectedIndex();
         }
-        private int kindAt(int index){return spec.kind(visiblePages[index]);}
+        // Three native list items give the cyclic controller a previous and
+        // next position. All three are the same saved Picture Frame page.
+        private int[] pages(long hidden){
+            int[] normal=spec.visiblePages(hidden);
+            return photoTile&&normal.length!=0?PHOTO_SWIPE_PAGES:normal;
+        }
+        // Master order is inverted by the factory FlowList.
+        private int pictureOffset(int position,int center){
+            int offset=Math.floorMod(position-center,PHOTO_SWIPE_PAGES.length);
+            return offset==0?0:offset==1?-1:1;
+        }
+        private int kindAt(int index){return photoTile?PerformancePage.PICTURE_FRAME:spec.kind(visiblePages[index]);}
         private int visibleIndex(int page){int index=Arrays.binarySearch(visiblePages,page);return index<0?0:index;}
         public void activate(){
             try{
@@ -449,9 +490,20 @@ public final class NativePerformanceGate implements AppUIGate {
         public void destroy(){items.clear();view=null;flow=null;styles=null;background=null;shiftBackground=null;params=null;handlers.remove(handlerName,this);if(handler==this)handler=null;log("destroy");}
         private void saveSelection(){
             int index=flow.get_absSelectedIndex();
-            if(index>=0&&index<visiblePages.length)NativePerformance.page(spec,slot,visiblePages[index]);
+            if(!photoTile&&index>=0&&index<visiblePages.length)NativePerformance.page(spec,slot,visiblePages[index]);
         }
-        public void propertyChanged(WidgetModel widget,int property){if(active&&!restoring&&property==FlowListModel.PID_ABS_SELECTED_INDEX){prepareEntrance(true);saveSelection();}}
+        public void propertyChanged(WidgetModel widget,int property){
+            if(!active||restoring||property!=FlowListModel.PID_ABS_SELECTED_INDEX)return;
+            prepareEntrance(true);
+            if(!photoTile){saveSelection();return;}
+            int next=flow.get_absSelectedIndex();
+            if(next>=0&&next<visiblePages.length&&next!=photoPage){
+                int direction=pictureOffset(next,photoPage);
+                photoPage=next;
+                PictureFramePage.step(direction);
+                for(PerformancePage.PerformanceItem item:items)item.pictureFrame.update();
+            }
+        }
         public boolean consumeEvent(HMIEvent event){if(event.isConsumed())return true;if(event.getReceiver()!=null&&event.getReceiver()!=definition)return false;return active&&view!=null&&view.consumeHMIEvent(event,"");}
         public boolean consumeEvent(TouchEvent event){return active&&view.consumeTouchEvent(event);}
         public boolean isFastAccessible(){return false;}public AnimatedPropertiesAccessor getAnimatedPropertiesAccessor(){return null;}

@@ -13,15 +13,17 @@ import org.dsi.ifc.global.CarViewOption;
 
 /** Tile readings from the existing factory HighFrequent callback. */
 final class DrivingDynamics {
-    static final String SPEED="dsi.vehicleSpeed",OVERSTEER="dsi.esp.oversteer",UNDERSTEER="dsi.esp.understeer";
+    static final String SPEED="dsi.vehicleSpeed",CLUSTER_SPEED="dsi.clusterSpeed";
+    static final String OVERSTEER="dsi.esp.oversteer",UNDERSTEER="dsi.esp.understeer";
     private static final int UNKNOWN=-1;
     private final SignalBook book;
-    private boolean speed,oversteer,understeer,liveOptions;
+    private boolean speed,clusterSpeed,oversteer,understeer,liveOptions;
     private int oversteerState=UNKNOWN,understeerState=UNKNOWN;
 
     DrivingDynamics(SignalBook book){
         this.book=book;
         book.define(SPEED,"Real vehicle speed","DSI.High.realVehicleSpeed");
+        book.define(CLUSTER_SPEED,"Cluster speed","DSI.High.vehicleSpeed");
         book.define(OVERSTEER,"ESP oversteering","DSI.High.espOversteering");
         book.define(UNDERSTEER,"ESP understeering","DSI.High.espUndersteering");
     }
@@ -32,6 +34,7 @@ final class DrivingDynamics {
             liveOptions=false;
         }
         speed=ids.contains(SPEED);
+        clusterSpeed=ids.contains(CLUSTER_SPEED);
         oversteer=ids.contains(OVERSTEER);
         understeer=ids.contains(UNDERSTEER);
     }
@@ -60,16 +63,24 @@ final class DrivingDynamics {
 
     synchronized void accept(DynamicVehicleInfoHighFrequent data,int flag,long now){
         boolean valid=flag==DSIListener.ATTRVALIDFLAG_VALID;
-        if(speed){
-            CarBCSpeed actual=data.realVehicleSpeed;
-            String unit=actual==null?"?":speedUnit(actual.speedUnit);
-            boolean good=valid&&actual!=null&&actual.speedValueState==CarConstants.BCVALUESTATE_VALID&&
-                !unit.startsWith("enum:")&&actual.speedValue>=0;
-            book.observe(SPEED,actual==null?null:actual.speedValue,unit,good,true,
-                "validFlag="+flag+" speedValueState="+(actual==null?"missing":actual.speedValueState),now);
+        if(speed||clusterSpeed){
+            // A tile snapshot can only see the pair from the same factory callback.
+            synchronized(book){
+                if(speed)observeSpeed(SPEED,data.realVehicleSpeed,flag,now);
+                if(clusterSpeed)observeSpeed(CLUSTER_SPEED,data.vehicleSpeed,flag,now);
+            }
         }
         if(oversteer)raw(OVERSTEER,data.espOversteering,oversteerState,flag,now);
         if(understeer)raw(UNDERSTEER,data.espUndersteering,understeerState,flag,now);
+    }
+
+    private void observeSpeed(String id,CarBCSpeed value,int flag,long now){
+        String unit=value==null?"?":speedUnit(value.speedUnit);
+        boolean valid=flag==DSIListener.ATTRVALIDFLAG_VALID&&value!=null&&
+            value.speedValueState==CarConstants.BCVALUESTATE_VALID&&!unit.startsWith("enum:")&&
+            Float.isFinite(value.speedValue)&&value.speedValue>=0;
+        book.observe(id,value==null?null:value.speedValue,unit,valid,true,
+            "validFlag="+flag+" speedValueState="+(value==null?"missing":value.speedValueState),now);
     }
 
     private void raw(String id,float value,int state,int flag,long now){

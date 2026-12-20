@@ -2,7 +2,11 @@ package moi3.performance;
 
 /** Local copy of the monitor display conversions; the tile runtime builds independently. */
 final class DisplayUnits {
+    // Mechanical horsepower, 550 ft·lbf/s (NIST SP 811, Appendix B).
+    private static final double HORSEPOWER_PER_KILOWATT=1000/745.69987158227022;
+
     private DisplayUnits(){}
+    static double horsepower(double kilowatts){return kilowatts*HORSEPOWER_PER_KILOWATT;}
     static String pressureUnit(String preference,String source){
         return "bar".equals(preference)||"psi".equals(preference)||"kPa".equals(preference)?preference:source;
     }

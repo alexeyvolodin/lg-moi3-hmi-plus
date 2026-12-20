@@ -25,9 +25,11 @@ final class VehicleReadings {
     static final int RPM_MAX=8000,RPM_REDLINE=6500;
     static final int SHORT_CONSUMPTION_PRIMARY=37,SHORT_CONSUMPTION_SECONDARY=38;
     static final int LONG_CONSUMPTION_PRIMARY=39,LONG_CONSUMPTION_SECONDARY=40;
+    static final int CURRENT_CONSUMPTION_PRIMARY=41,CLUSTER_SPEED=53;
     static final int INSTANT_CONSUMPTION=48;
     static final String TORQUE_NM="drive.torque", NORMALIZED_TORQUE="drive.torque.normalized",
                         SAMPLED_TORQUE="drive.torque.sampled";
+    static final String CURRENT_GEAR_SIGNAL="gear.current";
     private static final String[] NORMALIZED_TORQUE_SOURCES={NORMALIZED_TORQUE,SAMPLED_TORQUE};
     private VehicleReadings(){}
 
@@ -122,6 +124,7 @@ final class VehicleReadings {
     }
     private static String consumptionSignal(int kind){
         switch(kind){
+            case CURRENT_CONSUMPTION_PRIMARY:return "consumption.current.primary";
             case SHORT_CONSUMPTION_PRIMARY:return "consumption.short.primary";
             case SHORT_CONSUMPTION_SECONDARY:return "consumption.short.secondary";
             case LONG_CONSUMPTION_PRIMARY:return "consumption.long.primary";
@@ -168,36 +171,40 @@ final class VehicleReadings {
     private static Dial consumption(Map<?,?> feed,int kind){
         String id=consumptionSignal(kind);
         String rawUnit=field(feed,id+".unit");
+        Double value=freshNumber(feed,id,rawUnit);
         ConsumptionUnit unit;
         try{unit=ConsumptionUnit.valueOf(rawUnit);}
         catch(IllegalArgumentException unknown){
+            if(kind==CURRENT_CONSUMPTION_PRIMARY){
+                return value==null||value<0||rawUnit.trim().isEmpty()?none("",0,20):dial(value,rawUnit,0,20,1);
+            }
             ConsumptionUnit fallback=kind==SHORT_CONSUMPTION_PRIMARY||kind==LONG_CONSUMPTION_PRIMARY||kind==INSTANT_CONSUMPTION?
                 ConsumptionUnit.l_per_100km:ConsumptionUnit.kWh_per_100km;
             return none(fallback.label,fallback.min,fallback.max);
         }
-        Double value=freshNumber(feed,id,rawUnit);
-        return value==null||value<0&&unit.min>=0?none(unit.label,unit.min,unit.max):
+        return value==null||value<0&&(kind==CURRENT_CONSUMPTION_PRIMARY||unit.min>=0)?none(unit.label,unit.min,unit.max):
             dial(value,unit.label,unit.min,unit.max,unit.decimals);
     }
 
-    /** True vehicle speed in km/h, NaN unless the signal is fresh and in a known unit. */
-    static double speedKmh(Map<?,?> feed){
-        String unit=field(feed,"dsi.vehicleSpeed.unit");
+    /** Selected speed in km/h, NaN unless the signal is fresh and in a known unit. */
+    static double speedKmh(Map<?,?> feed,int kind){
+        String signal=drivingSignal(kind);
+        String unit=field(feed,signal+".unit");
         boolean mph=unit.equals("mph");
         if(!mph&&!unit.equals("km/h"))return Double.NaN;
-        Double speed=freshNumber(feed,"dsi.vehicleSpeed",unit);
+        Double speed=freshNumber(feed,signal,unit);
         return speed!=null&&speed>=0?(mph?speed*1.609344:speed):Double.NaN;
     }
     /** Arrival time of the latest speed sample on the clock of {@code now}. */
-    static long speedSampleMs(Map<?,?> feed,long now){
-        long sample=received(feed,"dsi.vehicleSpeed");
+    static long speedSampleMs(Map<?,?> feed,int kind,long now){
+        long sample=received(feed,drivingSignal(kind));
         return sample>=0&&sample<=now+50?sample:now;
     }
     static boolean reverseGear(Map<?,?> feed){
         return "VALID".equals(field(feed,"gear.reverse.state"))&&"active".equals(usable(feed,"gear.reverse"));
     }
 
-    static boolean drivingDial(int kind){return kind>=RSI_REL_BOOST&&kind<=RSI_ABS_BOOST||kind==REAL_SPEED;}
+    static boolean drivingDial(int kind){return kind>=RSI_REL_BOOST&&kind<=RSI_ABS_BOOST||kind==REAL_SPEED||kind==CLUSTER_SPEED;}
 
     static double[] drivingExtrema(Map<?,?> feed,int kind){
         Dial reading=dial(feed,kind);
@@ -214,6 +221,15 @@ final class VehicleReadings {
             return Double.isFinite(value)?Math.max(0,Math.min(1,(value-reading.axisMin)/(reading.axisMax-reading.axisMin))):Double.NaN;
         }catch(NumberFormatException invalid){return Double.NaN;}
     }
+    static Dial dial(Map<?,?> feed,int kind,boolean horsepower){
+        Dial reading=dial(feed,kind);
+        if(kind!=RSI_POWER||!horsepower)return reading;
+        double value=DisplayUnits.horsepower(reading.value);
+        double maximum=DisplayUnits.horsepower(reading.axisMax);
+        if(!Double.isFinite(value))return none("hp",0,maximum);
+        return new Dial(fixed(value,1),"hp",value,0,maximum,true,reading.outOfAxis,reading.fraction);
+    }
+
     static Dial dial(Map<?,?> feed,int kind){
         switch(kind){
             case 1:{
@@ -232,7 +248,8 @@ final class VehicleReadings {
             case RSI_MAX_BOOST:return pressureDial(feed,kind,6.3,1);
             case RSI_POWER:return indication(feed,kind,"kW","kW",300,1);
             case RSI_ABS_BOOST:return pressureDial(feed,kind,5.1,2);
-            case REAL_SPEED:{
+            case REAL_SPEED:
+            case CLUSTER_SPEED:{
                 String source=field(feed,drivingSignal(kind)+".unit"),unit=DisplayUnits.speedUnit(field(feed,"speed.preference"),source);
                 if(!(source.equals("km/h")||source.equals("mph")))return none(unit,0,240);
                 Double value=freshNumber(feed,drivingSignal(kind),source);
@@ -289,6 +306,7 @@ final class VehicleReadings {
                 Double v=number(feed,"yaw");if(v==null||!"degree/s".equals(field(feed,"yaw.unit")))return none("°/s",-60,60);
                 return dial(v,"°/s",-60,60,1);
             }
+            case CURRENT_CONSUMPTION_PRIMARY:
             case SHORT_CONSUMPTION_PRIMARY:
             case SHORT_CONSUMPTION_SECONDARY:
             case LONG_CONSUMPTION_PRIMARY:
@@ -313,6 +331,7 @@ final class VehicleReadings {
             case SOC:return Arrays.asList("soc");
             case ELECTRIC:return Arrays.asList("elec");
             case YAW:return Arrays.asList("yaw");
+            case CURRENT_CONSUMPTION_PRIMARY:
             case SHORT_CONSUMPTION_PRIMARY:
             case SHORT_CONSUMPTION_SECONDARY:
             case LONG_CONSUMPTION_PRIMARY:
@@ -320,7 +339,7 @@ final class VehicleReadings {
             case INSTANT_CONSUMPTION:return Collections.singletonList(consumptionSignal(kind));
             case FUEL:return Arrays.asList("fuel","soc","fuel.remaining","battery.remainingEnergy");
             case STATUS:return Arrays.asList("lights","doors","climate");
-            case GEAR:return Arrays.asList("gear.current","gear.recommended","gear.mode","gear.reverse");
+            case GEAR:return Arrays.asList(CURRENT_GEAR_SIGNAL,"gear.recommended","gear.mode","gear.reverse");
             default:return Collections.<String>emptyList();
         }
     }
@@ -334,6 +353,7 @@ final class VehicleReadings {
             case ESP_UNDERSTEER:return "dsi.esp.understeer";
             case ESP_OVERSTEER:return "dsi.esp.oversteer";
             case REAL_SPEED:return "dsi.vehicleSpeed";
+            case CLUSTER_SPEED:return "dsi.clusterSpeed";
             default:return null;
         }
     }
@@ -364,21 +384,24 @@ final class VehicleReadings {
         if(p.equals("M_tap")||p.startsWith("M"))return "M";
         return p.isEmpty()?null:p;
     }
-    private static String gearNumber(Double v){
-        return v==null||v<1||v>10||v!=Math.rint(v)?null:Integer.toString(v.intValue());
+    private static Integer gearNumber(Double v){
+        return v==null||v<1||v>10||v!=Math.rint(v)?null:v.intValue();
+    }
+    static Integer currentGear(Map<?,?> feed){
+        return gearNumber(number(feed,CURRENT_GEAR_SIGNAL));
     }
     private static final BiFunction<String,String,String> ENGLISH=(key,value)->value;
 
     static Text gear(Map<?,?> feed){return gear(feed,ENGLISH);}
     private static Text gear(Map<?,?> feed,BiFunction<String,String,String> text){
         String mode=modeLetter(usable(feed,"gear.mode")),reverse=usable(feed,"gear.reverse");
-        String current=gearNumber(number(feed,"gear.current"));
-        String recommended=gearNumber(freshNumber(feed,"gear.recommended","-"));
+        Integer current=currentGear(feed);
+        Integer recommended=gearNumber(freshNumber(feed,"gear.recommended","-"));
         if("active".equals(reverse))mode="R";
         Text t=new Text(mode!=null||current!=null||recommended!=null||reverse!=null);
-        t.row(text.apply("tile.vehicle.mode","Mode"),mode==null?"--":mode);t.row(text.apply("tile.page.gear","Gear"),current==null?"--":current);
+        t.row(text.apply("tile.vehicle.mode","Mode"),mode==null?"--":mode);t.row(text.apply("tile.page.gear","Gear"),current==null?"--":current.toString());
         // Advice needs two current readings. The Gear row can still show the last known gear.
-        boolean showShift=recommended!=null&&current!=null&&"VALID".equals(field(feed,"gear.current.state"))&&!recommended.equals(current);
+        boolean showShift=recommended!=null&&current!=null&&"VALID".equals(field(feed,CURRENT_GEAR_SIGNAL+".state"))&&!recommended.equals(current);
         t.row(text.apply("tile.vehicle.shift","Shift"),showShift?"→ "+recommended:"");
         t.row(text.apply("tile.vehicle.reverse","Reverse"),reverse==null?"--":reverse.equals("active")?text.apply("tile.vehicle.on","on"):text.apply("tile.vehicle.off","off"));
         return t;

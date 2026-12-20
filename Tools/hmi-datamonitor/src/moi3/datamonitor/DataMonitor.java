@@ -16,7 +16,7 @@ public final class DataMonitor {
     private static final Set<String> NATIVE_SOURCE_IDS=new HashSet<>(Arrays.asList(
         "rpm","power","pressure","voltage","gearbox","fl","fr","rl","rr","tfl","tfr","trl","trr",
         "dsi.power.kw","dsi.pedal","dsi.accel.lateral","dsi.accel.longitudinal","dsi.wheelAngle",
-        DrivingDynamics.SPEED,DrivingDynamics.OVERSTEER,DrivingDynamics.UNDERSTEER));
+        DrivingDynamics.SPEED,DrivingDynamics.CLUSTER_SPEED,DrivingDynamics.OVERSTEER,DrivingDynamics.UNDERSTEER));
     static {
         NATIVE_SOURCE_IDS.addAll(Arrays.asList(SignalBook.TYRE_TARGET_IDS));
         NATIVE_SOURCE_IDS.addAll(Arrays.asList(SignalBook.TYRE_STATUS_IDS));

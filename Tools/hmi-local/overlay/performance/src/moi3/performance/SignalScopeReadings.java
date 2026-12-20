@@ -1,9 +1,5 @@
 package moi3.performance;
 
-import moi3.i18n.HmiLanguage;
-
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,12 +11,10 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** The scalar vehicle readings displayed by the supported custom tile pages. */
+/** Vehicle readings suited to time traces, with the same conversions as the custom tile pages. */
 final class SignalScopeReadings {
     static final String DEFAULT_FIRST = "engine-speed";
     static final String DEFAULT_SECOND = "boost-pressure";
-    private static final String[] WHEELS = {"fl", "fr", "rl", "rr"};
-    private static final String[] LOCATIONS = {"frontLeft", "frontRight", "rearLeft", "rearRight"};
     private static final List<Signal> CATALOG = catalog();
     private static final Map<String, Signal> BY_ID = byId();
 
@@ -50,8 +44,11 @@ final class SignalScopeReadings {
         List<Signal> signals = new ArrayList<>();
         signals.add(vehicle(DEFAULT_FIRST, "engineSpeed", VehicleReadings.ENGINE_SPEED,
             Collections.singletonList("rpm"), feed -> "rpm"));
+        signals.add(actualGear());
         signals.add(sport(DEFAULT_SECOND, "boost", 7, "sport.pressure"));
         signals.add(sport("g-meter", "gMeter", 8, "accel.lateral", "accel.longitudinal"));
+        signals.add(acceleration("lateral-acceleration", "lateralAcceleration", "accel.lateral"));
+        signals.add(acceleration("longitudinal-acceleration", "longitudinalAcceleration", "accel.longitudinal"));
         signals.add(sport("power", "power", 9, "sport.power"));
         signals.add(vehicle("brake-pressure", "brakePressure", VehicleReadings.BRAKE));
         signals.add(vehicle("accelerator", "accelerator", VehicleReadings.ACCELERATOR));
@@ -61,15 +58,9 @@ final class SignalScopeReadings {
 
         signals.add(vehicle("battery-voltage", "batteryVoltage", 1,
             VehicleReadings.demand(1), VehicleReadings::voltageSignal));
-        signals.add(vehicle("hv-battery", "hvBattery", VehicleReadings.SOC));
         signals.add(vehicle("electric-energy", "electricEnergy", VehicleReadings.ELECTRIC));
+        signals.add(vehicle("current-fuel-consumption", "currentFuelConsumption", VehicleReadings.CURRENT_CONSUMPTION_PRIMARY));
 
-        for (int wheel = 0; wheel < WHEELS.length; wheel++) {
-            signals.add(tyrePressure(wheel));
-            signals.add(tyreTarget(wheel));
-            signals.add(temperature("tyre-temperature-" + WHEELS[wheel],
-                wheelLabel(wheel, () -> TileText.text("tile.page.tyreTemperatures")), "t" + WHEELS[wheel]));
-        }
         signals.add(temperature("gearbox-oil", pageLabel("gearboxOil"), "gearbox"));
         signals.add(temperature("coolant", pageLabel("coolant"), "coolant"));
         signals.add(temperature("oil", pageLabel("oil"), "oil"));
@@ -80,28 +71,15 @@ final class SignalScopeReadings {
         signals.add(vehicle("yaw-rate", "yaw", VehicleReadings.YAW));
         signals.add(vehicle("wheel-angle", "wheelAngle", VehicleReadings.WHEEL));
 
-        signals.add(new Signal("fuel-level", pageLabel("fuelLevel"), Collections.singletonList("fuel"), feed -> {
-            Double value = fresh(feed, "fuel") ? VehicleReadings.percentage(feed, "fuel") : null;
-            return value == null ? null : new Reading("fuel", Long.toString(Math.round(value)), "%", value);
-        }));
-        signals.add(remaining(0, "fuel-remaining", "fuel.remaining", "L", "Remaining fuel"));
-        signals.add(remaining(1, "battery-remaining", "battery.remainingEnergy", "kWh", "Remaining battery energy"));
         signals.add(vehicle("road-speed", "realSpeed", VehicleReadings.REAL_SPEED));
+        signals.add(vehicle("cluster-speed", "clusterSpeed", VehicleReadings.CLUSTER_SPEED));
         signals.add(vehicle("drive-torque", "torque", VehicleReadings.CAR_TORQUE,
             VehicleReadings.demand(VehicleReadings.CAR_TORQUE), VehicleReadings::torqueSignal));
-        signals.add(vehicle("fuel-short-term", "shortConsumptionPrimary", VehicleReadings.SHORT_CONSUMPTION_PRIMARY));
-        signals.add(vehicle("battery-short-term", "shortConsumptionSecondary", VehicleReadings.SHORT_CONSUMPTION_SECONDARY));
-        signals.add(vehicle("fuel-long-term", "longConsumptionPrimary", VehicleReadings.LONG_CONSUMPTION_PRIMARY));
-        signals.add(vehicle("battery-long-term", "longConsumptionSecondary", VehicleReadings.LONG_CONSUMPTION_SECONDARY));
         return Collections.unmodifiableList(signals);
     }
 
     private static Supplier<String> pageLabel(String key) {
         return () -> TileText.text("tile.page." + key);
-    }
-
-    private static Supplier<String> wheelLabel(int wheel, Supplier<String> label) {
-        return () -> label.get() + " · " + TileText.text("tile.position." + LOCATIONS[wheel]);
     }
 
     private static Signal vehicle(String id, String label, int kind) {
@@ -132,48 +110,25 @@ final class SignalScopeReadings {
         });
     }
 
+    private static Signal actualGear() {
+        String feedId = VehicleReadings.CURRENT_GEAR_SIGNAL;
+        return new Signal("actual-gear", pageLabel("actualGear"), Collections.singletonList(feedId), feed -> {
+            Integer gear = VehicleReadings.currentGear(feed);
+            return gear == null ? null : new Reading(feedId, gear.toString(), "", gear);
+        });
+    }
+
+    private static Signal acceleration(String id, String label, String feedId) {
+        return new Signal(id, pageLabel(label), Collections.singletonList(feedId), feed -> {
+            DialTileReadings reading = DialTileReadings.accelerationAxis(feed, feedId);
+            return reading.valid ? new Reading(feedId, reading.text, reading.unit, reading.value) : null;
+        });
+    }
+
     private static Signal temperature(String id, Supplier<String> label, String feedId) {
         return new Signal(id, label, Collections.singletonList(feedId), feed ->
             fresh(feed, feedId) ? Reading.parse(feedId, PerformanceValues.temperature(feed, feedId),
                 PerformanceValues.temperatureUnit(feed)) : null);
-    }
-
-    private static Signal tyrePressure(int wheel) {
-        String feedId = WHEELS[wheel];
-        return new Signal("tyre-pressure-" + feedId, wheelLabel(wheel, () -> TileText.text("tile.page.tyrePressures")),
-            Collections.singletonList(feedId), feed -> {
-                if (!fresh(feed, feedId)) return null;
-                String unit = field(feed, feedId + ".unit"), preference = field(feed, "pressure.preference");
-                return Reading.parse(feedId, TyrePressure.reading(field(feed, feedId + ".raw"), unit, preference),
-                    DisplayUnits.pressureUnit(preference, TyrePressure.unit(unit)));
-            });
-    }
-
-    private static Signal tyreTarget(int wheel) {
-        String prefix = "tyre.target.";
-        String wheelId = WHEELS[wheel];
-        return new Signal("tyre-target-" + wheelId, wheelLabel(wheel, () -> text("scope.tyreTarget", "Target tyre pressure")),
-            Arrays.asList(prefix + wheelId, prefix + WHEELS[wheel ^ 1]), feed -> {
-                int source = PerformanceValues.axleTargetWheel(feed, wheel);
-                if (source < 0) return null;
-                String feedId = prefix + WHEELS[source];
-                if (!fresh(feed, feedId)) return null;
-                String unit = TyrePressure.unit(field(feed, feedId + ".unit"));
-                return Reading.parse(feedId, PerformanceValues.wheelTarget(feed, source),
-                    DisplayUnits.pressureUnit(field(feed, "pressure.preference"), unit));
-            });
-    }
-
-    private static Signal remaining(int index, String id, String feedId, String unit, String label) {
-        return new Signal(id, () -> text("scope." + id, label), Collections.singletonList(feedId), feed -> {
-            Double value = VehicleReadings.remainingAmount(feed, index);
-            return value == null ? null : new Reading(feedId,
-                BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).toPlainString(), unit, value);
-        });
-    }
-
-    static String text(String key, String fallback) {
-        return HmiLanguage.text(TileText.MODULE, key, fallback);
     }
 
     private static String field(Map<?, ?> feed, String key) {
@@ -199,7 +154,20 @@ final class SignalScopeReadings {
         }
 
         String label() { return label.get(); }
-        Reading read(Map<?, ?> feed) { return reader.apply(feed); }
+        Reading read(Map<?, ?> feed) {
+            // Use the feed's retained raw value with the current display units and
+            // the same validity, conversion and source selection as live samples.
+            Map<Object, Object> held = null;
+            for (String id : feedIds) {
+                String key = id + ".state";
+                String state = field(feed, key);
+                if ("LAST KNOWN".equals(state) || "STALE".equals(state)) {
+                    if (held == null) held = new LinkedHashMap<>(feed);
+                    held.put(key, "VALID");
+                }
+            }
+            return reader.apply(held == null ? feed : held);
+        }
     }
 
     static final class Reading {

@@ -16,19 +16,41 @@ public final class PerformanceValues {
         return temperature(source,id);
     }
     static String temperature(Map<?,?> feed,String id){
-        if(!readable(feed,id))return "--";String target=get(feed,"temperature.preference","");if(!target.equals("C")&&!target.equals("F"))return "--";
-        String unit=id.equals("gearbox")?"C":get(feed,id+".unit","");if(unit.equals("enum:0"))unit="C";if(unit.equals("enum:1"))unit="F";
-        if(!unit.equals("C")&&!unit.equals("F"))return "--";
-        try{double n=Double.parseDouble(get(feed,id+".raw",""));if(!Double.isFinite(n))return "--";if(!unit.equals(target))n=target.equals("F")?n*1.8+32:(n-32)/1.8;return BigDecimal.valueOf(n).setScale(1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();}catch(RuntimeException invalid){return "--";}
+        if(!readable(feed,id))return "--";
+        try{
+            double value=displayTemperature(feed,id,Double.parseDouble(get(feed,id+".raw","")));
+            return Double.isFinite(value)?scaleLabel(value):"--";
+        }catch(NumberFormatException invalid){return "--";}
+    }
+
+    private static String displayTemperatureUnit(Map<?,?> feed){
+        // The factory preference can arrive after a valid reading or become unavailable during reconnect.
+        return "F".equals(get(feed,"temperature.preference",""))?"F":"C";
+    }
+
+    static double displayTemperature(Map<?,?> feed,String id,double value){
+        String unit=get(feed,id+".unit","");
+        if(id.equals("gearbox")||unit.equals("enum:0"))unit="C";
+        else if(unit.equals("enum:1"))unit="F";
+        return convertTemperature(value,unit,displayTemperatureUnit(feed));
+    }
+
+    private static double convertTemperature(double value,String unit,String target){
+        if(!Double.isFinite(value))return Double.NaN;
+        if(unit.equals("C"))return target.equals("F")?value*1.8+32:value;
+        if(unit.equals("F"))return target.equals("C")?(value-32)/1.8:value;
+        return Double.NaN;
     }
     public double[] temperatureRange(String id){
-        boolean fahrenheit=temperatureUnit().equals("°F");double[] fallback=fahrenheit?new double[]{-4,356}:new double[]{-20,180};
-        try{double minimum=Double.parseDouble(get(source,id+".scale.min","")),maximum=Double.parseDouble(get(source,id+".scale.max",""));
-            String unit=get(source,id+".scale.unit","");if(!Double.isFinite(minimum)||!Double.isFinite(maximum)||maximum<=minimum||!(unit.equals("C")||unit.equals("F")))return fallback;
-            if(fahrenheit&&unit.equals("C")){minimum=minimum*1.8+32;maximum=maximum*1.8+32;}
-            else if(!fahrenheit&&unit.equals("F")){minimum=(minimum-32)/1.8;maximum=(maximum-32)/1.8;}
+        String target=displayTemperatureUnit(source);
+        double[] fallback=target.equals("F")?new double[]{-4,356}:new double[]{-20,180};
+        try{
+            String unit=get(source,id+".scale.unit","");
+            double minimum=convertTemperature(Double.parseDouble(get(source,id+".scale.min","")),unit,target);
+            double maximum=convertTemperature(Double.parseDouble(get(source,id+".scale.max","")),unit,target);
+            if(!Double.isFinite(minimum)||!Double.isFinite(maximum)||maximum<=minimum)return fallback;
             return new double[]{minimum,maximum};
-        }catch(RuntimeException unavailable){return fallback;}
+        }catch(NumberFormatException unavailable){return fallback;}
     }
     /** Engine readiness from the displayed oil temperature: 2 ready from 90 °C, 1 warming up from 70 °C, 0 cold below, -1 when unknown. */
     static int engineState(String oilReading,String unit){
@@ -52,15 +74,14 @@ public final class PerformanceValues {
     public double peakFraction(String id,double minimum,double maximum){
         try{double value=Double.parseDouble(get(source,id+".maximum",""));if(!Double.isFinite(value))return Double.NaN;
             if(!"voltage".equals(id)){
-                String from=id.equals("gearbox")?"C":get(source,id+".unit","");if(from.equals("enum:0"))from="C";if(from.equals("enum:1"))from="F";
-                String target=get(source,"temperature.preference","");if(!(from.equals("C")||from.equals("F"))||!(target.equals("C")||target.equals("F")))return Double.NaN;
-                if(!from.equals(target))value=target.equals("F")?value*1.8+32:(value-32)/1.8;
+                value=displayTemperature(source,id,value);
+                if(!Double.isFinite(value))return Double.NaN;
             }
             return Math.max(0,Math.min(1,(value-minimum)/(maximum-minimum)));
         }catch(RuntimeException unavailable){return Double.NaN;}
     }
-    public String temperatureUnit(){return temperatureUnit(source);}
-    static String temperatureUnit(Map<?,?> feed){String u=get(feed,"temperature.preference","");return u.equals("C")?"°C":u.equals("F")?"°F":"";}
+    public String temperatureUnit(){return source.isEmpty()?"":temperatureUnit(source);}
+    static String temperatureUnit(Map<?,?> feed){return "°"+displayTemperatureUnit(feed);}
     public final String rpm,gearbox,voltage,status;
     public final String rpmState,gearboxState,voltageState,voltageNeedle;
     public final String rpmUnit,gearboxUnit,voltageUnit,gearboxLabel,voltageStatus,tyresStatus;
@@ -147,11 +168,9 @@ public final class PerformanceValues {
         String origin=get(feed,"origin","");
         if(!"1".equals(get(feed,"schema",""))||!"HMI".equals(origin))return unavailable("Data unavailable");
         String rpm=reading(feed,"rpm",0,false),gearbox=reading(feed,"gearbox",2,false),voltage=reading(feed,"voltage",2,true);
-        String temperatureUnit=get(feed,"temperature.preference","");
-        if("F".equals(temperatureUnit)&&!"--".equals(gearbox))try{
+        if("F".equals(displayTemperatureUnit(feed))&&!"--".equals(gearbox))try{
             gearbox=BigDecimal.valueOf(Double.parseDouble(get(feed,"gearbox.raw",""))*1.8+32).setScale(1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
         }catch(RuntimeException invalid){gearbox="--";}
-        if(!"C".equals(temperatureUnit)&&!"F".equals(temperatureUnit))gearbox="--";
         String vs=displayState(feed,"voltage",voltage),needle="--";
         try {double value=Double.parseDouble(voltage);if(value>=VoltageScale.MIN&&value<=VoltageScale.MAX)needle=voltage;else vs+=" - outside dial range";}catch(NumberFormatException ignored){}
         String[] ids=TYRE_WHEELS,tyres=new String[4],units=new String[4],states=new String[4];
@@ -164,7 +183,7 @@ public final class PerformanceValues {
         String label="";
         String voltageNote="";
         PerformanceValues result=new PerformanceValues(rpm,gearbox,voltage,label,displayState(feed,"rpm",rpm),displayState(feed,"gearbox",gearbox),displayState(feed,"voltage",voltage),
-            "rpm","C".equals(temperatureUnit)?"°C":"F".equals(temperatureUnit)?"°F":"","V","Gearbox temperature",needle,voltageNote,tyres,units,states,label);
+            "rpm",temperatureUnit(feed),"V","Gearbox temperature",needle,voltageNote,tyres,units,states,label);
         result.source=new java.util.HashMap<Object,Object>(feed);return result;
     }
     public static PerformanceValues unavailable(String status){

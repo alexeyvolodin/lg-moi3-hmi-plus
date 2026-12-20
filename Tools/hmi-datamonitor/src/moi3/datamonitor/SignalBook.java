@@ -1,6 +1,7 @@
 package moi3.datamonitor;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /** Callback observations, never poll-time freshness. Clock is supplied by the caller. */
 public final class SignalBook {
@@ -35,6 +36,7 @@ public final class SignalBook {
         public String range(){return minimum==null?"--":number(minimum)+" / "+number(maximum);}
     }
     private final Map<String,Signal> entries=new LinkedHashMap<String,Signal>();
+    private volatile Consumer<String> readingListener;
     private long observedRevision;
     public SignalBook() {
         add("rpm","Engine speed","DSI.High.engineSpeed");add("pressure","Charge pressure (abs)","DSI.High.absChargingAirPressure");
@@ -63,28 +65,30 @@ public final class SignalBook {
         add("dsi.wheelAngle","Wheel angle (DSI)","DSI.High.wheelAngle");
     }
     /** Bounded source lifetime, committed atomically with the callback observation. */
-    public synchronized void observeUntil(String id,Object value,String unit,boolean valid,String flags,long received,long expiresAt){
-        observe(id,value,unit,valid,true,flags,received);entries.get(id).expiresAt=expiresAt;
+    public void observeUntil(String id,Object value,String unit,boolean valid,String flags,long received,long expiresAt){
+        synchronized(this){record(id,value,unit,valid,true,flags,received).expiresAt=expiresAt;}
+        readingChanged(id);
     }
     /** Current value of an active update-on-change subscription. Its owner clears it on disconnect or pause. */
-    synchronized void observeSubscription(String id,Object value,String unit,boolean valid,String flags,long now){
-        observe(id,value,unit,valid,true,flags,now);entries.get(id).subscriptionValue=true;
+    void observeSubscription(String id,Object value,String unit,boolean valid,String flags,long now){
+        synchronized(this){record(id,value,unit,valid,true,flags,now).subscriptionValue=true;}
+        readingChanged(id);
     }
     synchronized void recordReplay(String id,String value,String unit,String detail){
-        observe(id,value,unit,false,true,detail,0);
-        entries.get(id).diagnosticState="RECORDED";
+        record(id,value,unit,false,true,detail,0).diagnosticState="RECORDED";
     }
     synchronized void recordMcuSample(String id,String value,String unit,String detail,long received,long expiry){
-        observeUntil(id,value,unit,false,detail,received,expiry);
-        entries.get(id).diagnosticState="SAMPLED";
+        Signal signal=record(id,value,unit,false,true,detail,received);
+        signal.expiresAt=expiry;
+        signal.diagnosticState="SAMPLED";
     }
     synchronized void recordMcuCache(String id,Object value,String unit,String detail){
-        observe(id,value,unit,false,true,detail,0);
-        entries.get(id).diagnosticState="CACHED";
+        record(id,value,unit,false,true,detail,0).diagnosticState="CACHED";
     }
     synchronized void recordMcuCacheUntil(String id,String value,String unit,String detail,long received,long expiry){
-        observeUntil(id,value,unit,false,detail,received,expiry);
-        entries.get(id).diagnosticState="CACHED";
+        Signal signal=record(id,value,unit,false,true,detail,received);
+        signal.expiresAt=expiry;
+        signal.diagnosticState="CACHED";
     }
     synchronized void defineMcuSource(String id,String name,String source){
         Signal existing=entries.get(id);
@@ -109,7 +113,19 @@ public final class SignalBook {
         double low=((Number)minimum).doubleValue(),high=((Number)maximum).doubleValue();
         if(Double.isFinite(low)&&Double.isFinite(high)&&high>low&&("C".equals(unit)||"F".equals(unit))){s.scaleMinimum=low;s.scaleMaximum=high;s.scaleUnit=unit;}
     }
-    public synchronized void observe(String id,Object value,String unit,boolean valid,boolean supported,String flags,long now) {
+    void setReadingListener(Consumer<String> listener){readingListener=listener;}
+
+    private void readingChanged(String id){
+        Consumer<String> listener=readingListener;
+        if(listener!=null)listener.accept(id);
+    }
+
+    public void observe(String id,Object value,String unit,boolean valid,boolean supported,String flags,long now) {
+        synchronized(this){record(id,value,unit,valid,supported,flags,now);}
+        readingChanged(id);
+    }
+
+    private Signal record(String id,Object value,String unit,boolean valid,boolean supported,String flags,long now) {
         Signal s=entries.get(id);if(s.received<0)observedRevision++;if(!s.unit.equals(unit)){s.minimum=null;s.maximum=null;}
         s.count++;s.received=now;s.expiresAt=Long.MAX_VALUE;s.subscriptionValue=false;s.diagnosticState="";s.raw=value==null?"null":String.valueOf(value);
         s.type=value==null?"null":value.getClass().getSimpleName();s.unit=unit;s.supported=supported;s.flags=flags;
@@ -118,6 +134,7 @@ public final class SignalBook {
         if(s.valid&&supported&&numeric!=null) {
             s.minimum=s.minimum==null?numeric:Math.min(s.minimum,numeric);s.maximum=s.maximum==null?numeric:Math.max(s.maximum,numeric);
         }
+        return s;
     }
     private static String number(double value){return String.format(Locale.ROOT,"%.3f",value).replaceAll("0+$","").replaceAll("\\.$","");}
 }

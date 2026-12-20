@@ -49,7 +49,7 @@ def translations(directory, module):
     prefix = 'moi3/' + module + '/i18n/'
     files = {path.name: path.read_bytes()
              for path in sorted((directory / 'resources' / prefix).glob('*.properties'))}
-    required = {'en.properties', 'nl.properties', 'de.properties', 'es.properties'}
+    required = {f'{tag}.properties' for tag in ('de', 'en', 'es', 'fr', 'hr', 'it', 'nl', 'pl', 'pt', 'ro')}
     if not required.issubset(files):
         raise ValueError(f'Missing {module} translations: {sorted(required - files.keys())}')
     entries = {}
@@ -59,7 +59,7 @@ def translations(directory, module):
             if not line.strip() or line.startswith('#'):
                 continue
             key, separator, value = line.partition('=')
-            if not separator or key in values or not re.fullmatch(r'[a-zA-Z0-9_.-]+', key):
+            if not separator or not value.strip() or key in values or not re.fullmatch(r'[a-zA-Z0-9_.-]+', key):
                 raise ValueError(f'Invalid or duplicate key in {prefix}{name}: {key}')
             values[key] = sorted(re.findall(r'\{\d+\}', value))
         entries[name] = values

@@ -26,6 +26,7 @@ final class ThemeRegistry {
     /** Gauge name used in keys and icon names, null for kinds without a dial. */
     static String gauge(int kind){
         if(kind==VehicleReadings.CAR_TORQUE)kind=VehicleReadings.TORQUE;
+        if(kind==VehicleReadings.CLUSTER_SPEED)kind=VehicleReadings.REAL_SPEED;
         for(int i=0;i<GAUGES.length;i++)if(GAUGES[i]==kind)return NAMES[i];
         return null;
     }

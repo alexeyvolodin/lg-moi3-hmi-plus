@@ -18,7 +18,7 @@ final class TilePageVisibility {
         "page.engineSpeed", "page.shiftLight", "page.shortConsumptionPrimary", "page.shortConsumptionSecondary",
         "page.longConsumptionPrimary", "page.longConsumptionSecondary", "page.analogClock", "page.temperatureSummary", "page.audioVu", "page.audioSpectrum",
         "group.PictureFrame", "group.HmiMonitor", "group.SignalScope", "page.instantConsumption",
-        "page.launch100", null, "page.launch60", "page.launch80120"
+        "page.launch100", null, "page.launch60", "page.launch80120", "page.clusterSpeed"
     };
 
     static {
@@ -38,7 +38,7 @@ final class TilePageVisibility {
     static String label(int kind){
         NativeTileSpec spec=ROWS.get(kind);
         int page=pageKind(kind);
-        return page==0||page>=PerformancePage.PICTURE_FRAME&&spec.count()==1?pageTitle(page):
+        return page==0||page>=PerformancePage.PICTURE_FRAME&&page<=PerformancePage.SIGNAL_SCOPE?pageTitle(page):
             TileText.format("tile.pageRow",spec.displayTitle(),pageTitle(page));
     }
     static boolean checked(int kind){return TileThemeSettings.pageVisible(pageKind(kind));}

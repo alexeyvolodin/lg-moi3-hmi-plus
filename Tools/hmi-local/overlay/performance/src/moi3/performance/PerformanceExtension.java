@@ -15,12 +15,8 @@ public final class PerformanceExtension {
     private static final Set<String> enabledTiles=installedTiles();
     private static long lastDump;
     public static void enableTile(String label){enabledTiles.add(NativeTileSpec.forLabel(label).label);}
-    // Keep these modules installed for future work, but hide them from the tile picker.
     static boolean enabled(String label){
-        return enabledTiles.contains(label)
-            && !"PictureFrame".equals(label)
-            && !"HmiMonitor".equals(label)
-            && !"SignalScope".equals(label);
+        return enabledTiles.contains(label);
     }
     static void applyAvailability(ContentInformationObject cio,NativeTileSpec spec,boolean supported){
         boolean available=supported&&enabled(spec.label)&&spec.hasVisiblePages();

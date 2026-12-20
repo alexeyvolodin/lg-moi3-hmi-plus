@@ -1,10 +1,12 @@
 package moi3.datamonitor;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /** Optional, read-only module bridge. Always the live book, never the demo selection. */
 public final class TileFeed {
     private static volatile SignalBook live;
+    private static Consumer<String> readingListener;
     private static volatile java.util.function.LongConsumer torqueReader;
     static volatile String temperaturePreference="";
     static volatile String pressurePreference="",distancePreference="",speedPreference="";
@@ -12,8 +14,8 @@ public final class TileFeed {
     /** Must equal RsiVehicleDecoder.IDS (test_rsi_vehicle checks); not referenced so TileFeed stays dependency-free. */
     static {CORE.addAll(Arrays.asList("fuel","soc","boardnet.voltage","elec","yaw","gear.current","gear.recommended","gear.mode","gear.reverse","pdc","cta","lights","doors","climate",
         "rsi.engine.relativePressure","rsi.engine.maxPressure","rsi.engine.power","rsi.engine.absolutePressure",
-        "consumption.short.primary","consumption.short.secondary","consumption.long.primary","consumption.long.secondary"));}
-    static {CORE.addAll(Arrays.asList("dsi.vehicleSpeed","dsi.esp.oversteer","dsi.esp.understeer","fuel.remaining","battery.remainingEnergy",SignalBook.NORMALIZED_TORQUE,SignalBook.SAMPLED_TORQUE,"consumption.current"));}
+        "consumption.current.primary","consumption.short.primary","consumption.short.secondary","consumption.long.primary","consumption.long.secondary"));}
+    static {CORE.addAll(Arrays.asList("dsi.vehicleSpeed","dsi.clusterSpeed","dsi.esp.oversteer","dsi.esp.understeer","fuel.remaining","battery.remainingEnergy",SignalBook.NORMALIZED_TORQUE,SignalBook.SAMPLED_TORQUE,"consumption.current"));}
     static {
         CORE.addAll(Arrays.asList(SignalBook.TYRE_TARGET_IDS));
         CORE.addAll(Arrays.asList(SignalBook.TYRE_STATUS_IDS));
@@ -23,7 +25,32 @@ public final class TileFeed {
     static final long LEASE_MS=3000;
     private static final class Lease {final Set<String> ids;final long at;Lease(Set<String> ids,long at){this.ids=ids;this.at=at;}}
     private TileFeed(){}
-    static void bind(SignalBook source){live=source;synchronized(TileFeed.class){held.clear();}}
+    static synchronized void bind(SignalBook source){
+        if(live!=source){
+            if(live!=null)live.setReadingListener(null);
+            live=source;
+            if(source!=null)source.setReadingListener(readingListener);
+        }
+        held.clear();
+    }
+
+    /** Observe commits for requested tile readings, including inputs to derived values. Runs on the source thread. */
+    public static synchronized void setReadingListener(String[] ids,Consumer<Set<String>> listener){
+        readingListener=null;
+        if(listener!=null&&ids!=null&&ids.length>0){
+            Map<String,Set<String>> affected=new HashMap<String,Set<String>>();
+            for(String id:ids)if(CORE.contains(id)){
+                for(String source:SportSources.expand(Collections.singleton(id)))
+                    affected.computeIfAbsent(source,key->new HashSet<String>()).add(id);
+            }
+            affected.replaceAll((source,readings)->Collections.unmodifiableSet(readings));
+            readingListener=source->{
+                Set<String> changed=affected.get(source);
+                if(changed!=null)listener.accept(changed);
+            };
+        }
+        if(live!=null)live.setReadingListener(readingListener);
+    }
     /** Renewed only for rendered custom pages; expires if their module/view disappears. */
     public static void request(String consumer,String[] ids){request(consumer,ids,System.nanoTime()/1000000);}
     static synchronized void request(String consumer,String[] ids,long now) {
@@ -50,6 +77,12 @@ public final class TileFeed {
     static Map<String,String> snapshot(long now) {
         java.util.function.LongConsumer reader=torqueReader;
         if(reader!=null)reader.accept(now);
+        return observedSnapshot(now);
+    }
+    /** Read committed samples in response to a notification without polling the torque source again. */
+    public static Map<String,String> observedSnapshot(){return observedSnapshot(System.nanoTime()/1000000);}
+
+    private static Map<String,String> observedSnapshot(long now) {
         Map<String,String> out=new HashMap<String,String>();
         out.put("schema","1");out.put("origin",Boolean.getBoolean("moi3.oncar")?"HMI":"SIMULATOR");
         out.put("temperature.preference",temperaturePreference);
@@ -100,7 +133,7 @@ public final class TileFeed {
             String key=id+".",state=out.get(key+"state");if(state==null)continue;
             if(id.equals("recuperation")||id.equals("drive.torque")||id.equals(SignalBook.NORMALIZED_TORQUE)||id.equals(SignalBook.SAMPLED_TORQUE)||id.equals("generator.load")||
                id.equals("fuel.remaining")||id.equals("battery.remainingEnergy")||id.equals("boardnet.voltage")||id.equals("gear.recommended")||
-               id.equals("dsi.vehicleSpeed")||id.startsWith("dsi.esp.")||id.startsWith("rsi.engine.")||id.startsWith("consumption.")||
+               id.equals("dsi.vehicleSpeed")||id.equals("dsi.clusterSpeed")||id.startsWith("dsi.esp.")||id.startsWith("rsi.engine.")||id.startsWith("consumption.")||
                id.startsWith(SignalBook.TYRE_TARGET_PREFIX)||id.startsWith(SignalBook.TYRE_STATUS_PREFIX)){held.remove(id);continue;}
             String raw=out.get(key+"raw"),valid=out.get(key+"valid"),supported=out.get(key+"supported");
             long count;try{count=Long.parseLong(out.get(key+"count"));}catch(RuntimeException none){count=0;}

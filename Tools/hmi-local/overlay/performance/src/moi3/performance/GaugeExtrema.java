@@ -26,10 +26,8 @@ final class GaugeExtrema {
             }else if(gauge.equals("drive_torque")){high=VehicleReadings.torqueAxis(id);low=-high;}
             else if(gauge.equals("generator_load")){if(!unit.equals("percent_estimated")||value<0||value>100)return Double.NaN;high=100;}
             else if(gauge.endsWith("_temp")){
-                String target=field(feed,"temperature.preference");
-                if(id.equals("gearbox")||unit.equals("enum:0"))unit="C";else if(unit.equals("enum:1"))unit="F";
-                if(!(unit.equals("C")||unit.equals("F"))||!(target.equals("C")||target.equals("F")))return Double.NaN;
-                if(!unit.equals(target))value=target.equals("F")?value*1.8+32:(value-32)/1.8;
+                value=PerformanceValues.displayTemperature(feed,id,value);
+                if(!Double.isFinite(value))return Double.NaN;
                 double[] axis=PerformanceValues.fromFeed(feed,true).temperatureRange(id);low=axis[0];high=axis[1];
             }else if(gauge.equals("voltage")){
                 if(!(unit.equals("V")||unit.equals("?")||unit.isEmpty()))return Double.NaN;high=16;

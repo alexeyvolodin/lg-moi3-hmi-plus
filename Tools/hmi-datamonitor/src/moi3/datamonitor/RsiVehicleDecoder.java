@@ -20,9 +20,9 @@ final class RsiVehicleDecoder {
             this.id=id;this.kind=kind;this.service=service;this.collection=collection;this.name=name;this.limit=limit;this.note=note;this.units=units;
         }
         boolean engineIndication(){return "propulsion".equals(service);}
-        boolean tripConsumption(){return id.startsWith("consumption.");}
+        boolean consumptionIndication(){return id.startsWith("consumption.");}
         boolean currentIndication(){
-            return engineIndication()||tripConsumption()||"boardnet.voltage".equals(id)||"gear.current".equals(id)||"gear.recommended".equals(id);
+            return engineIndication()||consumptionIndication()||"boardnet.voltage".equals(id)||"gear.current".equals(id)||"gear.recommended".equals(id);
         }
     }
     static final Spec[] SPECS={
@@ -35,6 +35,7 @@ final class RsiVehicleDecoder {
         new Spec("boardnet.voltage",Kind.SCALAR,"energystorage","valueIndications","boardnetBatteryVoltageIndication",1,"12 V boardnet voltage","V"),
         // The same element answered with unit kW and with kWh_per_100km in the 2026-11-09 captures: the unit is carried, never assumed.
         new Spec("elec",Kind.SCALAR,"drivingstatistic","valueIndications","currentAverageSecondaryEngineConsumptionIndication",1,"electric power or average consumption (unit varies)","kW","kWh_per_100km"),
+        new Spec("consumption.current.primary",Kind.SCALAR,"drivingstatistic","valueIndications","currentAveragePrimaryEngineConsumptionIndication",1,"current fuel consumption (RSI-reported unit)"),
         new Spec("consumption.short.primary",Kind.SCALAR,"drivingstatistic","valueIndications","shortTermAveragePrimaryEngineConsumptionIndication",1,"short-term average primary engine consumption"),
         new Spec("consumption.short.secondary",Kind.SCALAR,"drivingstatistic","valueIndications","shortTermAverageSecondaryEngineConsumptionIndication",1,"short-term average secondary engine consumption"),
         new Spec("consumption.long.primary",Kind.SCALAR,"drivingstatistic","valueIndications","longTermAveragePrimaryEngineConsumptionIndication",1,"long-term average primary engine consumption"),
@@ -93,26 +94,26 @@ final class RsiVehicleDecoder {
         Map<String,Object> row=byName(rows,spec.name);
         if(row==null)return new Decoded(null,"?",false,"RSI "+spec.service+": element not returned");
         String state=special(row,undefined);
-        String unit=spec.tripConsumption()?text(row.get("unitConsumption"),undefined):unitOf(row);
+        String unit=spec.consumptionIndication()?text(row.get("unitConsumption"),undefined):unitOf(row);
         if(unit==null)unit="";
         Object raw=row.get("currentValue");
         String flags="RSI "+spec.service+"/"+spec.name+" specialState="+state;
         boolean valid=raw instanceof Number&&Double.isFinite(((Number)raw).doubleValue());
         if(!valid)return new Decoded(raw==undefined?null:raw,unit.isEmpty()?"?":unit,false,flags+"; no numeric value");
-        if(state!=null&&!(spec.id.equals("fuel")&&state.equals("noFuelLevelWarning"))&&!((spec.engineIndication()||spec.tripConsumption())&&state.equals("normal")))
+        if(state!=null&&!(spec.id.equals("fuel")&&state.equals("noFuelLevelWarning"))&&!((spec.engineIndication()||spec.consumptionIndication())&&state.equals("normal")))
             return new Decoded(raw,unit.isEmpty()?"?":unit,false,flags+"; special state, value not a reading");
-        if(spec.engineIndication()||spec.tripConsumption()||"gear.recommended".equals(spec.id)){
+        if(spec.engineIndication()||spec.consumptionIndication()||"gear.recommended".equals(spec.id)){
             Object reason=row.get("restrictionReason");
             String restriction=text(reason,undefined);
-            if(spec.tripConsumption()&&reason instanceof Map){
+            if(spec.consumptionIndication()&&reason instanceof Map){
                 Object name=((Map<?,?>)reason).get("name");
                 if(name instanceof String)restriction=(String)name;
             }
             if(restriction!=null&&!restriction.isEmpty()&&!"none".equals(restriction)&&
-               !(spec.tripConsumption()&&"NORMAL".equals(restriction)))
+               !(spec.consumptionIndication()&&"NORMAL".equals(restriction)))
                 return new Decoded(raw,unit.isEmpty()?"?":unit,false,flags+"; restrictionReason="+restriction);
         }
-        if(spec.tripConsumption()&&unit.isEmpty())return new Decoded(raw,"?",false,flags+"; no consumption unit");
+        if(spec.consumptionIndication()&&unit.isEmpty())return new Decoded(raw,"?",false,flags+"; no consumption unit");
         if(spec.units.length>0&&!Arrays.asList(spec.units).contains(unit))return new Decoded(raw,unit.isEmpty()?"?":unit,false,flags+"; unexpected unit '"+unit+"'");
         double n=((Number)raw).doubleValue();
         if(spec.id.equals("recuperation")&&(n<0||n>5||n!=Math.rint(n)))return new Decoded(raw,"-",false,flags+"; reserved or invalid level");

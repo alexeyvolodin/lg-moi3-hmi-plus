@@ -1,7 +1,7 @@
 package moi3.performance;
 
 /**
- * Session timer of one launch page: STOPPED -> ARMED -> RUNNING -> DONE, from true vehicle speed samples.
+ * Session timer of one launch page: STOPPED -> ARMED -> RUNNING -> DONE, from the selected speed source.
  * A standing start (from 0) arms after a brief standstill and starts on movement; a rolling start (from above 0)
  * arms below its start speed and starts when the speed crosses it upwards. Both end at the target speed.
  * Pure arithmetic without widgets or allocation. Results live in memory only and are lost with the HMI process.
@@ -13,8 +13,11 @@ final class LaunchTimer {
     enum Status { NO_DATA, REVERSE, STOP, BELOW, READY, RUNNING, DONE }
     /** Page kinds of the launch family. Kind 50 is intentionally unused. */
     static final int PAGE_0_100 = 49, PAGE_0_60 = 51, PAGE_80_120 = 52;
-    /** One independent timer, and so one independent session best, per page. */
-    private static final LaunchTimer[] SESSION = {new LaunchTimer(0, 100), new LaunchTimer(0, 60), new LaunchTimer(80, 120)};
+    /** Keep session bests comparable by recording each speed source independently. */
+    private static final LaunchTimer[][] SESSION = {
+        {new LaunchTimer(0, 100), new LaunchTimer(0, 60), new LaunchTimer(80, 120)},
+        {new LaunchTimer(0, 100), new LaunchTimer(0, 60), new LaunchTimer(80, 120)}
+    };
     /** Moving from this speed on, at rest up to this speed. */
     static final double MOVE_KMH = 1, REST_KMH = 0.5;
     /** Fastest believable average acceleration over a segment (about 1.4 g); anything quicker is a glitched sample. */
@@ -64,14 +67,19 @@ final class LaunchTimer {
         return kind == PAGE_0_100 || kind == PAGE_0_60 || kind == PAGE_80_120;
     }
 
-    /** The session timer of a launch page. */
-    static LaunchTimer forPage(int kind) {
+    /** The session timer of a launch page for the chosen speed source. */
+    static LaunchTimer forPage(int kind,int speedKind) {
+        LaunchTimer[] timers=SESSION[speedKind==VehicleReadings.CLUSTER_SPEED?1:0];
         switch (kind) {
-            case PAGE_0_100: return SESSION[0];
-            case PAGE_0_60: return SESSION[1];
-            case PAGE_80_120: return SESSION[2];
+            case PAGE_0_100: return timers[0];
+            case PAGE_0_60: return timers[1];
+            case PAGE_80_120: return timers[2];
             default: throw new IllegalArgumentException("Not a launch page: " + kind);
         }
+    }
+
+    static void cancelInProgress() {
+        for(LaunchTimer[] source:SESSION)for(LaunchTimer timer:source)timer.gap();
     }
 
     boolean rolling() {

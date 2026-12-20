@@ -34,13 +34,16 @@ final class FastRefresh {
     static synchronized boolean running(){return timer!=null;}
     static boolean disabled(){return disabled;}
 
+    static FrameworkEventDispatcher dispatcher(){
+        if(ServiceManager.bundleContext==null)return null;
+        ServiceReference reference=ServiceManager.bundleContext.getServiceReference(FrameworkEventDispatcher.class.getName());
+        return reference==null?null:(FrameworkEventDispatcher)ServiceManager.bundleContext.getService(reference);
+    }
+
     private static void post() {
         if(disabled||queued.get())return;
         try {
-            if(ServiceManager.bundleContext==null)return;
-            ServiceReference reference=ServiceManager.bundleContext.getServiceReference(FrameworkEventDispatcher.class.getName());
-            if(reference==null)return;
-            FrameworkEventDispatcher dispatcher=(FrameworkEventDispatcher)ServiceManager.bundleContext.getService(reference);
+            FrameworkEventDispatcher dispatcher=dispatcher();
             if(dispatcher==null||!queued.compareAndSet(false,true))return;
             posted++;
             dispatcher.invoke(new Runnable(){public void run(){

@@ -22,6 +22,7 @@ import de.vw.mib.widgets.SkinHelper;
 import de.vw.mib.widgets.SequencedImage;
 import de.vw.mib.widgets.StaticImage;
 import de.vw.mib.widgets.TextArea;
+import de.vw.mib.widgets.TransformContainer;
 import de.vw.mib.widgets.interfaces.WidgetCloneFactory;
 import de.vw.mib.widgets.interfaces.WidgetCloneable;
 import de.vw.mib.widgets.internal.ServiceManager;
@@ -43,12 +44,14 @@ import de.vw.mib.widgets.params.ListItemParams;
 import de.vw.mib.widgets.params.SequencedImageParams;
 import de.vw.mib.widgets.params.StaticImageParams;
 import de.vw.mib.widgets.params.TextAreaParams;
+import de.vw.mib.widgets.params.TransformContainerParams;
 import de.vw.mib.widgets.ui.CarImageUI;
 import de.vw.mib.widgets.ui.ContainerUI;
 import de.vw.mib.widgets.ui.ListItemUI;
 import de.vw.mib.widgets.ui.SequencedImageUI;
 import de.vw.mib.widgets.ui.StaticImageUI;
 import de.vw.mib.widgets.ui.TextAreaUI;
+import de.vw.mib.widgets.ui.TransformContainerUI;
 import de.vw.mib.widgets.ui.WidgetUI;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -58,6 +61,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -94,6 +98,8 @@ final class PerformancePage {
     private static final Set<String> visibleSignals = new HashSet<String>();
     private static final List<ViewModel> views = new ArrayList<ViewModel>();
     private static final List<PerformanceItem> fastItems = new ArrayList<PerformanceItem>();
+    private static final Map<PerformanceItem,java.util.Collection<String>> readingItems = new LinkedHashMap<>();
+    private static boolean readingEvents;
     private static final String[] POSITIONS = new String[]{"frontLeft", "frontRight", "rearLeft", "rearRight"};
     private static final String TYRE_CAR_IMAGE = "PLA/PLA_Car_Ego.png";
     private static final String GENERIC_TYRE_CAR_IMAGE = "0400000000000000/CarImages/" + TYRE_CAR_IMAGE;
@@ -101,8 +107,9 @@ final class PerformancePage {
     private static final int TYRE_CAR_HEIGHT = 330;
     // The factory bitmap has more transparent padding above the car than below it.
     private static final int TYRE_CAR_PADDING_OFFSET = 27;
+    private static final int TYRE_CAR_PIVOT_Y = TYRE_CAR_HEIGHT / 2 + TYRE_CAR_PADDING_OFFSET;
     private static final int TYRE_READOUT_WIDTH = 184;
-    private static final int TYRE_READOUT_CLEARANCE = 68;
+    private static final int TYRE_READOUT_CLEARANCE = 64;
 
     PerformancePage() {
     }
@@ -113,6 +120,7 @@ final class PerformancePage {
         pictureVisible=false;
         monitorVisible=false;
         fastItems.clear();
+        readingItems.clear();
         views.clear();
         for (Object object : objectArray) {
             if (!(object instanceof ViewModel)) continue;
@@ -122,10 +130,14 @@ final class PerformancePage {
 
     static void publishVisibility() {
         LiveTileSource.visible(visibleSignals);
+        Set<String> readings=new HashSet<String>();
+        boolean eventDispatch=TileReadingUpdates.enabled();
+        if(eventDispatch)for(java.util.Collection<String> signals:readingItems.values())readings.addAll(signals);
+        readingEvents=LiveTileSource.observe(readings,TileReadingUpdates::receive)&&eventDispatch;
+        fastItems.removeIf(item->!pollReadings(item)&&!(item.dial!=null&&item.entrancePending&&item.entranceSelected));
         if(Boolean.getBoolean("moi3.oncar"))PlaybackFeed.visible(audioVisible);
         HmiMonitorPage.visible(monitorVisible);
-        boolean photoSettings=TileSettingsPanel.photoPickerVisible();
-        PictureFramePage.visible(pictureVisible,photoSettings,(pictureVisible||photoSettings)&&TileThemeSettings.fixedPhoto()?TileThemeSettings.photoId():null);
+        PictureFramePage.visible(pictureVisible);
         FastRefresh.want(!fastItems.isEmpty());
     }
 
@@ -133,14 +145,16 @@ final class PerformancePage {
     static void refreshNative(java.util.Collection<PerformanceItem> items,boolean active) {
         long now=System.nanoTime()/1000000;
         for(PerformanceItem item:items){
-            if(!active||item.painted<0||!hierarchyVisible(item)||!uncovered(item)||
-                now-item.painted>=2000&&!selectedOnScreen(item)){
+            if(!active||!readingVisible(item,now)){
                 item.showLoading(false);
                 if(item.signalScope!=null)item.signalScope.pause();
                 continue;
             }
             // The page itself keeps painting its frame while its content group is hidden.
-            visibleSignals.addAll(item.signalScope==null?item.signals:demand(item.kind));
+            java.util.Collection<String> signals=item.signalScope!=null||item.kind==VehicleReadings.SHIFT_LIGHT||LaunchTimer.page(item.kind)
+                ?demand(item.kind):item.signals;
+            visibleSignals.addAll(signals);
+            if(item.signalScope==null&&!signals.isEmpty())readingItems.put(item,signals);
             if(visualizer(item.kind))audioVisible=true;
             if(item.pictureFrame!=null)pictureVisible=true;
             if(item.hmiMonitor!=null)monitorVisible=true;
@@ -150,6 +164,31 @@ final class PerformancePage {
             if(item.isLoading())continue;
             item.entrance();item.repaint();
             if(fastKind(item.kind)||(item.dial!=null&&item.entrancePending&&item.entranceSelected))fastItems.add(item);
+        }
+    }
+
+    private static boolean readingVisible(PerformanceItem item,long now){
+        return item.painted>=0&&hierarchyVisible(item)&&uncovered(item)&&
+            (now-item.painted<2000||selectedOnScreen(item));
+    }
+
+    /** Provider notifications run here on the framework thread. Read one snapshot for the whole batch. */
+    static void readingsChanged(Set<String> changed){
+        long now=System.nanoTime()/1000000;
+        boolean snapshotReady=false;
+        for(Map.Entry<PerformanceItem,java.util.Collection<String>> entry:readingItems.entrySet()){
+            PerformanceItem item=entry.getKey();
+            if(Collections.disjoint(changed,entry.getValue())||item.isRenderOffscreenContentOnly()||!readingVisible(item,now))continue;
+            if(!snapshotReady){
+                values=LiveTileSource.readObserved();
+                snapshotReady=true;
+            }
+            boolean wasLoading=item.isLoading();
+            item.updateStartup(now);
+            if(item.isLoading())continue;
+            if(wasLoading)item.showLoading(item.selected);
+            item.updateExtrema();
+            item.updateReadings();
         }
     }
 
@@ -179,10 +218,10 @@ final class PerformancePage {
         if(kind==11)return Arrays.asList("steeringWheelAngle");
         if(kind==12)return Arrays.asList("heading");
         if(kind==SIGNAL_SCOPE)return SignalScopePage.demand(TileThemeSettings.scopeSignal(true),TileThemeSettings.scopeSignal(false));
-        if(LaunchTimer.page(kind))return Arrays.asList("dsi.vehicleSpeed","gear.reverse");
+        if(LaunchTimer.page(kind))return Arrays.asList(VehicleReadings.demand(TileThemeSettings.launchSpeedKind()).get(0),"gear.reverse");
         if(kind==ANALOG_CLOCK||visualizer(kind)||instrumentPage(kind))return Collections.emptyList();
         if(kind==VehicleReadings.ENGINE_SPEED)return Collections.singletonList("rpm");
-        if(kind==VehicleReadings.SHIFT_LIGHT)return Arrays.asList("rpm","dsi.vehicleSpeed");
+        if(kind==VehicleReadings.SHIFT_LIGHT)return Arrays.asList("rpm",VehicleReadings.demand(TileThemeSettings.shiftSpeedKind()).get(0));
         if(kind>=13)return VehicleReadings.demand(kind);
         return Arrays.asList("power","gearbox","voltage");
     }
@@ -214,8 +253,16 @@ final class PerformancePage {
     /** Use the shared fast tick for dynamic readings and the Gear page. */
     static boolean fastKind(int kind) {
         return kind==1||kind==7||kind==8||kind==9||kind==11||kind==15||kind==20||kind==21||kind==22||kind==25||kind==26||
-            kind==VehicleReadings.GEAR||kind==VehicleReadings.REAL_SPEED||kind==VehicleReadings.CAR_TORQUE||
-            kind==VehicleReadings.ENGINE_SPEED||kind==VehicleReadings.SHIFT_LIGHT||kind==ANALOG_CLOCK||visualizer(kind)||kind==SIGNAL_SCOPE||LaunchTimer.page(kind);
+            kind==VehicleReadings.GEAR||kind==VehicleReadings.REAL_SPEED||kind==VehicleReadings.CLUSTER_SPEED||kind==VehicleReadings.CAR_TORQUE||
+            kind==VehicleReadings.ENGINE_SPEED||kind==VehicleReadings.SHIFT_LIGHT||kind==ANALOG_CLOCK||visualizer(kind)||kind==SIGNAL_SCOPE||kind==PICTURE_FRAME||LaunchTimer.page(kind);
+    }
+
+    private static boolean pollReadings(PerformanceItem item){
+        int kind=item.kind;
+        // These pages animate, advance time, or actively sample a source even between callbacks.
+        return kind==VehicleReadings.SHIFT_LIGHT||kind==VehicleReadings.TORQUE||kind==VehicleReadings.CAR_TORQUE||
+            kind==ANALOG_CLOCK||visualizer(kind)||kind==SIGNAL_SCOPE||kind==PICTURE_FRAME||LaunchTimer.page(kind)||
+            !readingEvents&&fastKind(kind);
     }
 
     /** Event-thread callback at ~10 Hz for visible pages, updating values, text and needles. */
@@ -224,7 +271,7 @@ final class PerformancePage {
         LiveTileSource.refreshDial();
         for(int i=0;i<fastItems.size();i++){PerformanceItem item=fastItems.get(i);
             if(item.painted<0||!hierarchyVisible(item)||!uncovered(item))continue;
-            if(fastKind(item.kind))item.updateReadings();item.entrance();}
+            if(pollReadings(item))item.updateReadings();item.entrance();}
     }
 
     static boolean onScreen(Rectangle bounds,Rectangle clip,int screenWidth,int screenHeight) {
@@ -328,13 +375,13 @@ final class PerformancePage {
     }
 
     /** The overhead ego vehicle from the factory parking-assist screen. */
-    private static CarImage tyreCar(int centerX) {
+    private static TransformContainer tyreCar(int centerX, int display) {
         ImageManager images = ServiceManager.imageManager;
         if (images == null || ServiceManager.configurationManager == null) return null;
         CarImageParams params = new CarImageParams();
         params.layoutable = false;
-        params.x = centerX - TYRE_CAR_WIDTH / 2;
         params.width = TYRE_CAR_WIDTH;
+        params.height = TYRE_CAR_HEIGHT;
         params.scaleMode = CommonImageModel.SCALE_MODE_FIT;
         String carPath = SkinHelper.getRelativeCarSpecificWidgetDataPath(SkinHelper.WIDGET_ID_CAR_IMAGE, TYRE_CAR_IMAGE);
         if (hasTyreCarImage(images, carPath)) {
@@ -349,7 +396,49 @@ final class PerformancePage {
         CarImage car = new CarImage();
         car.init(params, "Tyres_Car", 0);
         car.setUI(new CarImageUI());
-        return car;
+        TransformContainerParams rotated = new TransformContainerParams();
+        rotated.layoutable = false;
+        rotated.x = centerX - TYRE_CAR_WIDTH / 2;
+        rotated.width = TYRE_CAR_WIDTH;
+        rotated.height = TYRE_CAR_HEIGHT;
+        rotated.pivotX = 0.5f;
+        rotated.pivotY = (float) TYRE_CAR_PIVOT_Y / TYRE_CAR_HEIGHT;
+        rotated.rotationZ = tyreSlantAngle(display);
+        TransformContainer container = new TransformContainer();
+        container.init(rotated, "Tyres_SlantedCar", 0);
+        container.setUI(new TransformContainerUI());
+        container.setChildren(new WidgetModel[]{car});
+        return container;
+    }
+
+    static float tyreSlantAngle(int display) {
+        return (float) Math.toDegrees(Math.atan(ThemeFit.SHEAR[ThemeFit.slot(display)]));
+    }
+
+    private static int tyreAxle(int wheel) {
+        return TYRE_CAR_HEIGHT * (wheel < 2 ? 49 : 91) / 100;
+    }
+
+    /** A horizontal readout moves along the same slant as the car's centreline. */
+    static int tyreLeanOffset(int display, int yFromPivot) {
+        return Math.round(-ThemeFit.SHEAR[ThemeFit.slot(display)] * yFromPivot);
+    }
+
+    /** Work in the factory view's coordinates, including the cropped outer tile canvases. */
+    static int tyreReadoutWidth(int display, int centerX, int viewOffset, int height) {
+        int slot = ThemeFit.slot(display);
+        int carTop = (height - TYRE_CAR_HEIGHT) / 2 - TYRE_CAR_PADDING_OFFSET;
+        float width = TYRE_READOUT_WIDTH;
+        for (int wheel = 0; wheel < 4; wheel += 2) {
+            int axle = tyreAxle(wheel), top = carTop + axle - 25, bottom = top + 50;
+            int center = centerX + viewOffset + tyreLeanOffset(display, axle - TYRE_CAR_PIVOT_Y);
+            float left = Math.max(ThemeFit.CLIP_LEFT[slot], ThemeFit.LEFT_A[slot] + ThemeFit.LEFT_B[slot] * top);
+            float right = Math.min(ThemeFit.CLIP_RIGHT[slot], ThemeFit.RIGHT_A[slot] + ThemeFit.RIGHT_B[slot] * bottom);
+            if (wheel >= 2) right = Math.min(right, ThemeFit.DOTS_A[slot] + ThemeFit.DOTS_B[slot] * bottom);
+            width = Math.min(width, Math.min(center - TYRE_READOUT_CLEARANCE - left - 8,
+                right - center - TYRE_READOUT_CLEARANCE - 8));
+        }
+        return Math.max(16, (int) Math.floor(width));
     }
 
     private static boolean hasTyreCarImage(ImageManager images, String path) {
@@ -380,13 +469,21 @@ final class PerformancePage {
         Instruments result=new Instruments();result.init(ip,"DialTile_Instrument",0);result.setUI(new VectorInstrumentsUI(gauge));return result;
     }
 
+    /** Scale number i (0..4) a dial page starts with: the temperature pages, the boost page and the power page have a fixed scale; the others are written from their reading. */
+    static String initialScaleLabel(int n,int i){
+        if(n>=3&&n<=5)return String.valueOf(-20+200*i/4);
+        if(n==7)return i==0?"0":i==4?"3":String.valueOf(3*i/4.0);
+        if(n==9)return PerformanceValues.scaleLabel(Math.round(DialTileReadings.powerAxisMax(TileThemeSettings.powerInHorsepower())*i/4));
+        return "";
+    }
+
     /** Theme or option change: the vector UI notices the new style revision on its next paint and rebuilds. */
     private static void styleInstrument(Instruments dial) {
         dial.repaint();
     }
 
     /** Construct only: the native tile handler/LUT owns initialization and activation. */
-    static PerformanceItem makeNative(int n,int n2,int n3,FactoryTextStyles factoryTextStyles,StaticImageModel staticImageModel,int dialShift,int displayPosition,ListItemParams listItemParams,SequencedImageParams loadingParams,TileStartup startup) {
+    static PerformanceItem makeNative(int n,int n2,int n3,FactoryTextStyles factoryTextStyles,StaticImageModel staticImageModel,int dialShift,int displayPosition,ListItemParams listItemParams,SequencedImageParams loadingParams,TileStartup startup,Image[] photoButtonBackgrounds) {
         listItemParams.width = n2;
         listItemParams.height = n3;
         listItemParams.layoutable = false;
@@ -436,16 +533,15 @@ final class PerformancePage {
                 performanceItem.dialLabels=new TextArea[5];
                 for(int i=0;i<performanceItem.dialLabels.length;i++){
                     int step=i*4;
-                    String initial="";
-                    if(temperatureScale)initial=String.valueOf(-20+200*i/4);
-                    if(n==7)initial=i==0?"0":i==4?"3":String.valueOf(3*i/4.0);
-                    if(n==9)initial=String.valueOf(DialTileReadings.POWER_AXIS_MAX*i/4);
+                    String initial=initialScaleLabel(n,i);
                     TextArea label=PerformancePage.text("Performance_Dial_Scale_"+step,initial,0,0,100,44,factoryTextStyles.unit);
                     label.set_alignmentHorizontal(1);arrayList.add(label);
                     performanceItem.dialLabels[i]=label;
                     if(temperatureScale)performanceItem.scaleLabels[i]=label;
                 }
-                if(vehicleScale)performanceItem.updateScaleLabels(VehicleReadings.dial(LiveTileSource.dialFeed,n));
+                if(n==9)performanceItem.updateScaleLabels(0,DialTileReadings.powerAxisMax(TileThemeSettings.powerInHorsepower()));
+                if(vehicleScale)performanceItem.updateScaleLabels(VehicleReadings.dial(LiveTileSource.dialFeed,n,
+                    n==VehicleReadings.RSI_POWER&&TileThemeSettings.powerInHorsepower()));
                 performanceItem.placeScaleLabels(n4,centerRow,size);
             }
             int readoutOffset=n==8?60:0; // Keep full-height digits clear of the G-meter centre cross.
@@ -461,7 +557,7 @@ final class PerformancePage {
                 performanceItem.title,factoryTextStyles.unit,factoryTextStyles.value);
         } else if(n==PICTURE_FRAME){
             performanceItem.pictureFrame=PictureFramePage.add(arrayList,n2,n3,displayPosition,
-                staticImage,performanceItem.title,factoryTextStyles.unit);
+                staticImage,performanceItem.title,factoryTextStyles.unit,photoButtonBackgrounds);
         } else if(n==HMI_MONITOR){
             performanceItem.hmiMonitor=HmiMonitorPage.add(arrayList,n2,n3,displayPosition,
                 performanceItem.title,factoryTextStyles.unit,factoryTextStyles.value);
@@ -560,7 +656,7 @@ final class PerformancePage {
             }
         } else if(LaunchTimer.page(n)){
             // Launch timer: time, status, one level bar between the segment speeds and the session best, in the rows of the overview pages.
-            LaunchTimer timer=LaunchTimer.forPage(n);
+            LaunchTimer timer=LaunchTimer.forPage(n,TileThemeSettings.launchSpeedKind());
             int[] bounds=ShiftLightLayout.bar(n2,staticImageModel.get_width(),dialShift,displayPosition);
             // The best row sits lower than the overview rows: 6 px less width keep its value clear of the slanted right edge.
             int left=bounds[0],width=bounds[1]-6;
@@ -610,7 +706,7 @@ final class PerformancePage {
             // The two outer tiles are clipped at the screen edge opposite the slanted border.
             int edgeAdjustment = displayPosition == 0 ? -24 : displayPosition == 5 ? 24 : 0;
             int centerX = n2 / 2 + dialShift - 60 + edgeAdjustment;
-            performanceItem.tyreCar = tyreCar(centerX);
+            performanceItem.tyreCar = tyreCar(centerX, displayPosition);
             if (performanceItem.tyreCar != null) {
                 arrayList.add(performanceItem.tyreCar);
                 performanceItem.tyreTemperatures = new TextArea[4];
@@ -618,10 +714,13 @@ final class PerformancePage {
                 sharedUnit.set_alignmentHorizontal(1);
                 performanceItem.tyreSharedUnit = sharedUnit;
                 arrayList.add(sharedUnit);
-                int width = Math.min(TYRE_READOUT_WIDTH, Math.min(centerX, n2 - centerX) - TYRE_READOUT_CLEARANCE - 8);
+                int frontOffset = tyreLeanOffset(displayPosition, tyreAxle(0) - TYRE_CAR_PIVOT_Y);
+                int rearOffset = tyreLeanOffset(displayPosition, tyreAxle(2) - TYRE_CAR_PIVOT_Y);
+                int width = tyreReadoutWidth(displayPosition, centerX, 60 - dialShift, n3);
                 performanceItem.tyreReadoutWidth = width;
                 for (int i = 0; i < POSITIONS.length; i++) {
-                    int x = i % 2 == 0 ? centerX - TYRE_READOUT_CLEARANCE - width : centerX + TYRE_READOUT_CLEARANCE;
+                    int axleCenter = centerX + (i < 2 ? frontOffset : rearOffset);
+                    int x = i % 2 == 0 ? axleCenter - TYRE_READOUT_CLEARANCE - width : axleCenter + TYRE_READOUT_CLEARANCE;
                     TextArea pressure = PerformancePage.text("Tyres_Pressure_" + i, "--", x, 0, width, 50, factoryTextStyles.unit);
                     TextArea target = PerformancePage.text("Tyres_Target_" + i, "", x, 0, width, 50, factoryTextStyles.unit);
                     TextArea unit = PerformancePage.text("Tyres_Unit_" + i, "", x, 0, width, 44, factoryTextStyles.unit);
@@ -692,6 +791,11 @@ final class PerformancePage {
             new WidgetModel[]{staticImage,performanceItem.title,content,loading}:
             new WidgetModel[]{staticImage,performanceItem.pictureFrame.background(),performanceItem.title,content,loading};
         performanceItem.setChildren(layers);
+        // Where the optional tile theme would put its panel; nothing is built here (Standard builds no theme objects).
+        performanceItem.themeWidth=n2;
+        performanceItem.themeX=dialShift-60-(displayPosition==0?18:0);
+        performanceItem.themeStyles=factoryTextStyles;
+        performanceItem.themeDisplay=displayPosition;
         performanceItem.applyTheme();
         performanceItem.updateStartup(-1);
         performanceItem.showLoading(false);
@@ -739,6 +843,7 @@ final class PerformancePage {
     static final class PerformanceItem
     extends ListItem {
         int kind;
+        int photoPosition;
         TileStartup startup;
         java.util.Collection<String> signals;
         Container content;
@@ -780,6 +885,16 @@ final class PerformancePage {
         HmiMonitorPage.Face hmiMonitor;
         SignalScopePage signalScope;
         boolean entranceSelected,entrancePending=true,entranceStarted;
+        // Optional tile theme (see TileTheme): null, zero or NaN (the axis last written) unless a theme other than Standard was ever shown on this page.
+        ThemePanel theme;
+        WidgetModel[] themeClassic;boolean[] themeShown;boolean themeHidden;
+        /** Ring on a dial face: the standard dial is kept as the face (see TileTheme), and the axis its scale numbers were last written for. */
+        boolean themeFace,themeAxisBands;double themeAxisMin=Double.NaN,themeAxisMax=Double.NaN;
+        int themeWidth,themeX,themeDisplay;FactoryTextStyles themeStyles;
+        /** Shift light: the themed look still drives the cue stage and the warning background of the standard page. */
+        void themeTick(){if(shiftCue!=null)updateShiftLight();}
+        /** The standard look is back: make its next update rewrite everything it keeps in caches. */
+        void themeRestored(){lastText=null;lastValue=Integer.MIN_VALUE;lastPointer=-1;appliedTheme=-1;displayedAxisMin=displayedAxisMax=Double.NaN;themeAxisMin=themeAxisMax=Double.NaN;restoreScaleLabels();if(shiftCue!=null)shiftStage=null;repaint();}
         void prepareEntrance(boolean selected){
             this.selected=selected;
             showLoading(selected);
@@ -845,7 +960,7 @@ final class PerformancePage {
         TextArea[] labels;
         TextArea[] units;
         TextArea[] tyres;
-        CarImage tyreCar;
+        TransformContainer tyreCar;
         TextArea[] tyreLabels;
         TextArea[] tyreUnits;
         TextArea[] tyreTargets,tyreTemperatures;
@@ -878,16 +993,59 @@ final class PerformancePage {
             }
         }
 
+        /**
+         * The standard look is back: the scale numbers the face mode wrote return to the axis of the standard page now, not at its
+         * next axis change. The fixed scales (boost, power) get their own numbers back; the vehicle dials are written from their
+         * reading. Each of the five writes is guarded on its own: a number that refuses is logged once and does not stop the rest of
+         * the restore. displayedAxis* is set to the restored axis whether or not every write worked, so the standard path does not
+         * repeat a failed write, unguarded, on every tick.
+         */
+        private void restoreScaleLabels(){
+            if(dialLabels==null)return;
+            if(kind==7||kind==9){
+                for(int i=0;i<dialLabels.length;i++){
+                    try{dialLabels[i].set_text(initialScaleLabel(kind,i));}
+                    catch(Throwable failure){TileFailures.check(failure);TileFailures.once("restore scale "+kind+"/"+i,"tile theme could not restore a scale number",failure);}
+                }
+            }else if(kind==1||kind>=VehicleReadings.SOC){
+                VehicleReadings.Dial reading=null;
+                try{reading=VehicleReadings.dial(LiveTileSource.dialFeed,kind,TileThemeSettings.powerInHorsepower());}
+                catch(Throwable failure){TileFailures.check(failure);TileFailures.once("restore scale "+kind,"tile theme could not read the axis for the scale numbers",failure);}
+                if(reading!=null){
+                    displayedAxisMin=reading.axisMin;
+                    displayedAxisMax=reading.axisMax;
+                    for(int i=0;i<dialLabels.length;i++){
+                        try{dialLabels[i].set_text(scaleLabelText(reading,i));}
+                        catch(Throwable failure){TileFailures.check(failure);TileFailures.once("restore scale "+kind+"/"+i,"tile theme could not restore a scale number",failure);}
+                    }
+                }
+            }
+        }
+
         private void updateScaleLabels(VehicleReadings.Dial reading){
-            if(dialLabels==null||(displayedAxisMin==reading.axisMin&&displayedAxisMax==reading.axisMax))return;
-            displayedAxisMin=reading.axisMin;
-            displayedAxisMax=reading.axisMax;
+            updateScaleLabels(reading.axisMin,reading.axisMax);
+        }
+
+        private void updateScaleLabels(double minimum,double maximum){
+            if(dialLabels==null||(displayedAxisMin==minimum&&displayedAxisMax==maximum))return;
+            displayedAxisMin=minimum;
+            displayedAxisMax=maximum;
             for(int i=0;i<dialLabels.length;i++){
-                double value=reading.axisMin+(reading.axisMax-reading.axisMin)*i/(dialLabels.length-1);
+                double value=minimum+(maximum-minimum)*i/(dialLabels.length-1);
                 if(kind==VehicleReadings.ENGINE_SPEED)value/=1000; // Tachometer scale is labelled in thousands of RPM.
+                if(kind==9||kind==VehicleReadings.RSI_POWER)value=Math.round(value);
                 dialLabels[i].set_text(PerformanceValues.scaleLabel(value));
             }
         }
+
+        private String scaleLabelText(VehicleReadings.Dial reading,int i){
+            double value=reading.axisMin+(reading.axisMax-reading.axisMin)*i/(dialLabels.length-1);
+            if(kind==VehicleReadings.ENGINE_SPEED)value/=1000; // Tachometer scale is labelled in thousands of RPM.
+            if(kind==9||kind==VehicleReadings.RSI_POWER)value=Math.round(value);
+            return PerformanceValues.scaleLabel(value);
+        }
+        /** Set by the hosting tile: it shows page dots (more than one visible page). True (the column is reserved) until the tile says otherwise. */
+        volatile boolean pageDots = true;
         volatile long painted = -1L;
         long appliedTheme=-1;
         int appliedIndicatorColor=Integer.MIN_VALUE;
@@ -911,8 +1069,12 @@ final class PerformancePage {
                 int carTop = (get_height() - TYRE_CAR_HEIGHT) / 2 - TYRE_CAR_PADDING_OFFSET;
                 tyreCar.set_y(carTop);
                 tyreCar.set_height(TYRE_CAR_HEIGHT);
+                int unitY = get_height() - 90;
+                int centerX = tyreCar.get_x() + TYRE_CAR_WIDTH / 2;
+                tyreSharedUnit.set_y(unitY);
+                tyreSharedUnit.set_x(centerX - 60 + tyreLeanOffset(themeDisplay, unitY + 22 - carTop - TYRE_CAR_PIVOT_Y));
                 for (int i = 0; i < tyres.length; i++) {
-                    int axleY = carTop + TYRE_CAR_HEIGHT * (i < 2 ? 49 : 91) / 100;
+                    int axleY = carTop + tyreAxle(i);
                     tyres[i].set_y(axleY - 25);
                     tyreTargets[i].set_y(axleY - 25);
                     tyreUnits[i].set_y(axleY + 21);
@@ -970,7 +1132,9 @@ final class PerformancePage {
         private long lastVehicleReading=-1;
         /** Update the visible readings only when the presentation changes. */
         void updateReadings() {
+            if(TileTheme.fast(this))return;
             if(visualizer(kind)){repaint();return;}
+            if(pictureFrame!=null){pictureFrame.update();return;}
             if(signalScope!=null){
                 signalScope.tick(LiveTileSource.dialFeed,TileThemeSettings.scopeSignal(true),TileThemeSettings.scopeSignal(false),
                     TileThemeSettings.SCOPE_WINDOWS[TileThemeSettings.scopeWindow()],System.nanoTime()/1000000);
@@ -980,14 +1144,18 @@ final class PerformancePage {
             if(kind==ANALOG_CLOCK){updateClock();return;}
             if(kind==VehicleReadings.SHIFT_LIGHT){updateShiftLight();return;}
             if(kind==1||kind>=13){updateVehicle();return;}
-            DialTileReadings reading=DialTileReadings.read(LiveTileSource.dialFeed,kind);
+            if(kind<7){updateFixedReadings();return;}
+            boolean horsepower=kind==9&&TileThemeSettings.powerInHorsepower();
+            DialTileReadings reading=DialTileReadings.read(LiveTileSource.dialFeed,kind,true,horsepower);
+            if(kind==9)updateScaleLabels(0,DialTileReadings.powerAxisMax(horsepower));
+            String unit=reading.unit.equals("degree")?"°":reading.unit;
             int value=0,angle=0,pointer=0;
             if(kind==8){value=reading.valid?reading.dialValue(kind):0;angle=(int)Math.round(reading.angle);}
             else if(kind!=10){boolean usable=reading.valid&&(kind!=11||reading.value>=-800&&reading.value<=800);pointer=usable?0:1;value=usable?(kind==12?compassRingValue(reading.dialValue(kind)):reading.dialValue(kind)):lastValue;}
-            boolean changed=!reading.text.equals(lastText)||value!=lastValue||angle!=lastAngle||pointer!=lastPointer;
+            boolean changed=!reading.text.equals(lastText)||!unit.equals(donorUnit.get_text())||value!=lastValue||angle!=lastAngle||pointer!=lastPointer;
             if(!changed)return;
             lastText=reading.text;lastValue=value;lastAngle=angle;lastPointer=pointer;
-            donorValue.set_text(reading.text);donorUnit.set_text(reading.unit.equals("degree")?"°":reading.unit);
+            donorValue.set_text(reading.text);donorUnit.set_text(unit);
             if(kind==8){dial.set_value(value);dial.set_valueAngle(angle);}
             else if(kind!=10){dial.set_pointerIdx(pointer);if(pointer==0)dial.set_value(value);}
             repaint();
@@ -1006,7 +1174,7 @@ final class PerformancePage {
             Map<?,?> feed=LiveTileSource.dialFeed;
             VehicleReadings.Dial rpm=VehicleReadings.dial(feed,VehicleReadings.ENGINE_SPEED);
             updateShiftDisplay(rpm.valid?rpm.value:Double.NaN);
-            VehicleReadings.Dial speed=VehicleReadings.dial(feed,VehicleReadings.REAL_SPEED);
+            VehicleReadings.Dial speed=VehicleReadings.dial(feed,TileThemeSettings.shiftSpeedKind());
             if(!speed.text.equals(donorValue.get_text()))donorValue.set_text(speed.text);
             if(!speed.unit.equals(donorUnit.get_text()))donorUnit.set_text(speed.unit);
         }
@@ -1030,7 +1198,7 @@ final class PerformancePage {
                 shiftBackgroundPhase=phase;
                 refreshShiftBackground();
             }
-            shiftUnavailable.set_visible(!Double.isFinite(rpm));
+            shiftUnavailable.set_visible(!Double.isFinite(rpm)&&!themeHidden);
             int accent=warning?0:ShiftLightTheme.accentColor();
             if(((ShiftLightUI)shiftTrack.getUI()).update(rpm,warning,accent))shiftTrack.repaint();
         }
@@ -1066,16 +1234,23 @@ final class PerformancePage {
             return launchNote;
         }
 
-        /** Launch pages: the run time, the state, a bar that fills with the speed between the segment ends and the session best. */
-        private void updateLaunch(){
+        /** Gives the latest speed to the timer of this launch page and returns it; the standard and the themed look both read the timer. */
+        LaunchTimer advanceLaunch(){
             Map<?,?> feed=LiveTileSource.dialFeed;
             long now=System.nanoTime()/1000000;
-            double speed=VehicleReadings.speedKmh(feed);
+            int speedKind=TileThemeSettings.launchSpeedKind();
+            double speed=VehicleReadings.speedKmh(feed,speedKind);
             // At the 1 Hz fallback refresh the start and finish cannot be timed honestly, so the page shows no data.
             boolean valid=Double.isFinite(speed)&&!FastRefresh.disabled();
-            LaunchTimer timer=LaunchTimer.forPage(kind);
-            timer.update(now,valid,valid?speed:0,valid?VehicleReadings.speedSampleMs(feed,now):now,VehicleReadings.reverseGear(feed),
+            LaunchTimer timer=LaunchTimer.forPage(kind,speedKind);
+            timer.update(now,valid,valid?speed:0,valid?VehicleReadings.speedSampleMs(feed,speedKind,now):now,VehicleReadings.reverseGear(feed),
                 FastRefresh.disabled()?LaunchTimer.SLOW_GAP_MS:LaunchTimer.GAP_MS);
+            return timer;
+        }
+
+        /** Launch pages: the run time, the state, a bar that fills with the speed between the segment ends and the session best. */
+        private void updateLaunch(){
+            LaunchTimer timer=advanceLaunch();
             int tenths=timer.tenths(),best=timer.bestTenths(),accent=ShiftLightTheme.accentColor();
             double progress=timer.progress();
             boolean record=timer.record();
@@ -1150,7 +1325,8 @@ final class PerformancePage {
                 }
                 repaint();return;
             }
-            VehicleReadings.Dial reading=VehicleReadings.dial(LiveTileSource.dialFeed,kind);
+            VehicleReadings.Dial reading=VehicleReadings.dial(LiveTileSource.dialFeed,kind,
+                kind==VehicleReadings.RSI_POWER&&TileThemeSettings.powerInHorsepower());
             long now=System.nanoTime()/1000000;
             if(reading.valid)lastVehicleReading=now;
             else if(lastVehicleReading>=0&&now-lastVehicleReading<3000&&TileStartup.waiting(LiveTileSource.dialFeed,primarySignals()))return;
@@ -1173,7 +1349,6 @@ final class PerformancePage {
         }
 
         void update() {
-            Object object;
             FactoryTextStyles.syncHeader(this.title,this.titleTemplate);
             this.title.set_alignmentHorizontal(0);
             if(languageRevision!=HmiLanguage.revision()){
@@ -1194,17 +1369,26 @@ final class PerformancePage {
             }
             layoutText();
             applyTheme();
+            if(TileTheme.update(this))return;
             if(isLoading()||visualizer(kind))return;
             if(pictureFrame!=null){pictureFrame.update();return;}
             if(hmiMonitor!=null){hmiMonitor.update();return;}
             if(signalScope!=null)return;
+            updateExtrema();
+            if(dial!=null&&entrancePending){showDialData(false);return;}
+            updateReadings();
+            if(kind>=7&&kind<13)lastText=null;
+        }
+
+        void updateExtrema(){
             if(dial!=null&&dial.getUI() instanceof VectorInstrumentsUI){
                 double[] extrema=VehicleReadings.drivingDial(kind)?VehicleReadings.drivingExtrema(LiveTileSource.dialFeed,kind):
                     GaugeExtrema.fractions(LiveTileSource.dialFeed,ThemeRegistry.gauge(kind));
                 if(((VectorInstrumentsUI)dial.getUI()).setExtrema(extrema[0],extrema[1]))dial.repaint();
             }
-            if(dial!=null&&entrancePending){showDialData(false);return;}
-            if(kind==1||kind>=7){updateReadings();if(kind>=7&&kind<13)lastText=null;return;}
+        }
+
+        private void updateFixedReadings(){
             if (this.rpm != null) {
                 this.rpm.set_text(PerformancePage.values.power());
             }
@@ -1221,12 +1405,11 @@ final class PerformancePage {
                 }
             }
             if (this.kind >= 3 && this.kind <= 5) {
-                object = (new String[]{"gearbox", "coolant", "oil"})[this.kind - 3];
-                boolean bl = values.temperatureUnit().equals("\u00b0F");
-                String reading=values.temperature((String)object);
+                String signal=signals.iterator().next();
+                String reading=values.temperature(signal);
                 this.voltage.set_text(reading);
                 this.voltageUnit.set_text(values.temperatureUnit());
-                double[] range=values.temperatureRange((String)object);
+                double[] range=values.temperatureRange(signal);
                 this.scalar(PerformanceValues.temperatureFraction(reading,range));
                 if (this.scaleLabels != null) {
                     for (int i = 0; i < 5; ++i) {

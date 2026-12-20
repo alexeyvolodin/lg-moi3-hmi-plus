@@ -33,11 +33,26 @@ final class DialTileReadings {
         System.err.println("[GMETER] window peak="+peak+" g "+peakSample);peak=-1;
     }
     private static double acceleration(Map<?,?> feed,String id){String unit=field(feed,id+".unit");return signal(feed,id,unit)*gPerUnit(unit);}
+    /** A signed channel using the same conversion as the combined G-meter. */
+    static DialTileReadings accelerationAxis(Map<?,?> feed,String id){
+        try{
+            double value=acceleration(feed,id);
+            return new DialTileReadings(accelerationText(value),"g",value,0,true);
+        }catch(IllegalArgumentException unavailable){
+            return new DialTileReadings("--","g",Double.NaN,0,false);
+        }
+    }
+    private static String accelerationText(double value){
+        return BigDecimal.valueOf(value).setScale(2,RoundingMode.HALF_UP).toPlainString();
+    }
     static DialTileReadings read(Map<?,?> feed,int kind){
         return read(feed,kind,true);
     }
     static DialTileReadings read(Map<?,?> feed,int kind,boolean diagnostics){
-        String unit=kind==7?DisplayUnits.pressureUnit(field(feed,"pressure.preference"),"bar"):kind==8?"g":kind==9?"kW":kind==10?DisplayUnits.altitudeUnit(field(feed,"distance.preference"),"m"):"°";
+        return read(feed,kind,diagnostics,false);
+    }
+    static DialTileReadings read(Map<?,?> feed,int kind,boolean diagnostics,boolean horsepower){
+        String unit=kind==7?DisplayUnits.pressureUnit(field(feed,"pressure.preference"),"bar"):kind==8?"g":kind==9?(horsepower?"hp":"kW"):kind==10?DisplayUnits.altitudeUnit(field(feed,"distance.preference"),"m"):"°";
         try{
             double value,angle=0;
             switch(kind){
@@ -45,7 +60,10 @@ final class DialTileReadings {
                 case 8:
                     double x=acceleration(feed,"accel.lateral"),y=acceleration(feed,"accel.longitudinal");
                     value=Math.hypot(x,y);if(diagnostics)diagnose(feed,x,y,value);angle=Math.toDegrees(Math.atan2(-x,y));break;
-                case 9:value=signal(feed,"sport.power","kW");break;
+                case 9:
+                    value=signal(feed,"sport.power","kW");
+                    if(horsepower)value=DisplayUnits.horsepower(value);
+                    break;
                 case 10:
                     String altitudeUnit=field(feed,"altitude.unit");if(!(altitudeUnit.equals("m")||altitudeUnit.equals("ft")))throw new IllegalArgumentException("Unit");
                     value=DisplayUnits.altitude(signal(feed,"altitude",altitudeUnit),altitudeUnit,unit);break;
@@ -53,15 +71,18 @@ final class DialTileReadings {
                 case 12:value=signal(feed,"heading","degree");break;
                 default:throw new IllegalArgumentException("Page");
             }
-            int decimals=kind==8?2:kind==7||kind==11?1:0;
-            BigDecimal rounded=BigDecimal.valueOf(value).setScale(decimals,RoundingMode.HALF_UP);
-            String text=(kind==8?rounded:rounded.stripTrailingZeros()).toPlainString();
+            int decimals=kind==7||kind==11?1:0;
+            String text=kind==8?accelerationText(value):
+                BigDecimal.valueOf(value).setScale(decimals,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
             return new DialTileReadings(text,unit,value,angle,true);
         }catch(RuntimeException unavailable){return new DialTileReadings("--",unit,Double.NaN,0,false);}
     }
+    static double powerAxisMax(boolean horsepower){
+        return horsepower?DisplayUnits.horsepower(POWER_AXIS_MAX):POWER_AXIS_MAX;
+    }
     int dialValue(int kind){
         // Vehicle reports positive front-wheel angle for left lock; dial geometry uses positive right.
-        double fraction=kind==7?value/DisplayUnits.pressure(3,"bar",unit):kind==8?value:kind==9?value/POWER_AXIS_MAX:kind==11?(800-value)/1600:kind==12?value/360:0;
+        double fraction=kind==7?value/DisplayUnits.pressure(3,"bar",unit):kind==8?value:kind==9?value/powerAxisMax("hp".equals(unit)):kind==11?(800-value)/1600:kind==12?value/360:0;
         return (int)Math.round(Math.max(0,Math.min(1,fraction))*1000);
     }
 }
